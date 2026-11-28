@@ -17,6 +17,7 @@
 | --- | --- | --- |
 | **倉庫存貨** | [`artifacts/warehouse/`](artifacts/warehouse/) | 按儲存位置分組的存貨清單、入貨／出貨、盤點、多選批量編輯、相機掃條碼、低存量提示、補貨架標記、每件貨品的出入記錄 |
 | **團購記錄** | [`artifacts/groupbuy/`](artifacts/groupbuy/) | 每星期一個 Sheet 分頁（最新在前）、按訂單編號或姓名／貨品搜尋、滑動確認取貨並記錄時間、按客人、貨品或備註篩選、每張訂單可加內部員工備註 |
+| **邀請連結**（網頁版） | [`api/_ui.js`](api/_ui.js) | 老闆製作邀請連結的頁面（選 app、可用次數、有效期；複製／WhatsApp；停用、清除失效連結）、連結打開的申請表，以及個人的鑰匙頁 |
 
 兩個 app 都有中文／英文切換。
 
@@ -43,8 +44,14 @@
 
 ```bash
 npm --prefix artifacts ci --legacy-peer-deps
-npm run build:demo        # → docs/index.html、docs/warehouse.html、docs/groupbuy.html
+npm run build:demo        # → docs/index.html、docs/warehouse.html、docs/groupbuy.html、
+                          #   docs/invites.html、docs/invite.html、docs/key.html
 ```
+
+示範版的邀請頁面就是 [`api/_ui.js`](api/_ui.js) 的真實伺服器頁面，由
+[`artifacts/demo/access.js`](artifacts/demo/access.js) 在瀏覽器內渲染，並以 `localStorage` 和範例邀請連結回應
+`/api/access`。你可以製作連結、打開它、申請鑰匙，再以老闆身分自己批准（正式版中老闆是在鑰匙簿 Sheet 剔選該行）。
+示範版略過了 passkey（Face ID／指紋）裝置登記這一步。
 
 示範版的所有內容都是虛構的。改動只會保存在你的瀏覽器；每個 app 頂部的**重設資料**可還原範例資料。
 示範版不會連接 Google。

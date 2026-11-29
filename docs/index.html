@@ -4,23 +4,23 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="light dark" />
-<meta name="description" content="Warehouse stock and group-buy pickup apps for a small food business, running on sample data." />
+<meta name="description" content="Warehouse stock and group-buy pickup apps for a small food business, plus the invite-link sign-up flow, running on sample data." />
 <link rel="icon" type="image/svg+xml" href="icons/stock.svg" />
 <title>Internal App Demo</title>
 <style>
   :root {
     --bg: #f7f7f5; --surface: #ffffff; --text: #1c1917; --dim: #57534e;
-    --border: #e7e5e4; --accent: #ea580c; --accent-2: #0f766e;
+    --border: #e7e5e4; --accent: #ea580c; --accent-2: #0f766e; --accent-3: #33407a;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       --bg: #131110; --surface: #1e1b19; --text: #f5f2ef; --dim: #a8a29e;
-      --border: #37322e; --accent: #f97316; --accent-2: #2dd4bf;
+      --border: #37322e; --accent: #f97316; --accent-2: #2dd4bf; --accent-3: #8b9cf0;
     }
   }
   :root[data-theme="dark"] {
     --bg: #131110; --surface: #1e1b19; --text: #f5f2ef; --dim: #a8a29e;
-    --border: #37322e; --accent: #f97316; --accent-2: #2dd4bf;
+    --border: #37322e; --accent: #f97316; --accent-2: #2dd4bf; --accent-3: #8b9cf0;
   }
   * { box-sizing: border-box; }
   body {
@@ -42,6 +42,7 @@
   .card h2 { margin: 0; font-size: 19px; }
   .card p { margin: 0; color: var(--dim); font-size: 15px; }
   .card ul { margin: 4px 0 0; padding-left: 18px; color: var(--dim); font-size: 14px; }
+  .card.wide { grid-column: 1 / -1; }
   .open { margin-top: auto; padding-top: 6px; font-weight: 600; color: var(--c); }
   .note { margin-top: 28px; padding: 14px 16px; border-radius: 12px; border: 1px dashed var(--border);
     color: var(--dim); font-size: 14px; }
@@ -81,6 +82,18 @@
         <li><span class="en">One tab per week, newest first</span><span class="zh">每星期一個 tab，最新排頭</span></li>
         <li><span class="en">Search by order number or name / product</span><span class="zh">用訂單編號或者姓名／貨品搵單</span></li>
         <li><span class="en">Swipe to confirm pickup, with a timestamp</span><span class="zh">掃一下確認已領取，記低時間</span></li>
+      </ul>
+      <span class="open"><span class="en">Open demo →</span><span class="zh">開啟示範 →</span></span>
+    </a>
+    <a class="card wide" href="invites.html" style="--c: var(--accent-3)">
+      <img src="icons/admin-192.png" alt="" />
+      <h2><span class="en">Invite Links &amp; Approvals</span><span class="zh">邀請連結同批准</span></h2>
+      <p><span class="en">How staff get access to the apps: the owner makes an invite link, the staff member requests a key, the owner approves.</span><span class="zh">員工點樣攞到 app：老闆整條邀請連結，員工申請鑰匙，老闆批准。</span></p>
+      <ul>
+        <li><span class="en">Approve new people and devices: View or Edit per app, disable or delete a device</span><span class="zh">批准新用家同裝置：每個 app 揀閱讀或寫入，停用或刪除裝置</span></li>
+        <li><span class="en">Pick the apps, number of uses and expiry; copy or share on WhatsApp</span><span class="zh">揀 app、可以用幾多次同有效期；複製或者 WhatsApp 分享</span></li>
+        <li><span class="en">See every link made, stop one, clear expired / used-up links</span><span class="zh">睇晒整咗嘅連結，停用、清走過咗期／用完嘅</span></li>
+        <li><span class="en">Follow a link to the request form and the person's own key page</span><span class="zh">跟住連結去申請表同個人鑰匙頁</span></li>
       </ul>
       <span class="open"><span class="en">Open demo →</span><span class="zh">開啟示範 →</span></span>
     </a>

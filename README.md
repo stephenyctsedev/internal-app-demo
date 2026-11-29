@@ -18,6 +18,7 @@ is set up for the demo).
 | --- | --- | --- |
 | **Warehouse Stock** | [`artifacts/warehouse/`](artifacts/warehouse/) | Stock list grouped by storage location, stock in / out, stocktake, multi-select bulk edits, camera barcode scanning, low-stock alerts, shelf-refill flags, per-item movement history |
 | **Group Buy Pickup** | [`artifacts/groupbuy/`](artifacts/groupbuy/) | One Sheet tab per week (newest first), search by order number or name / product, swipe-to-confirm pickup with a timestamp, filter by customer, product or note, internal staff notes per order |
+| **Invite links & approvals** (web app) | [`api/_ui.js`](api/_ui.js) | The owner's admin page: approve new people and devices (view / edit per app, disable / delete devices, delete people) and make invite links (apps, number of uses, expiry; copy / WhatsApp; stop, clear dead links); plus the request form a link opens and the person's own key page |
 
 Both apps have a Chinese / English language switch.
 
@@ -44,8 +45,17 @@ Both apps have a Chinese / English language switch.
 
 ```bash
 npm --prefix artifacts ci --legacy-peer-deps
-npm run build:demo        # → docs/index.html, docs/warehouse.html, docs/groupbuy.html
+npm run build:demo        # → docs/index.html, docs/warehouse.html, docs/groupbuy.html,
+                          #   docs/invites.html, docs/invite.html, docs/key.html
 ```
+
+The invite pages in the demo are the real server pages from [`api/_ui.js`](api/_ui.js), rendered in the
+browser by [`artifacts/demo/access.js`](artifacts/demo/access.js), which answers `/api/access` from
+`localStorage` with sample invite links and sample people (two of them waiting for approval). You can
+approve or change people on the admin page's Approve tab, make a link, open it, request a key, and then
+approve yourself as the owner on the Approve tab (keep the key page open in another tab: it updates by
+itself) or with a shortcut button on the key page. The demo skips the passkey (Face ID / fingerprint)
+step: applying counts as registering this browser as a device waiting for approval.
 
 Everything in the demo is fictional. Changes are kept only in your browser; **Reset data** at the top
 of each app restores the sample data. The demo never contacts Google.

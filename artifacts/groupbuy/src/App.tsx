@@ -10,7 +10,8 @@
 // (訂單編號 only), general search text (姓名／貨品), status filter,
 // selected product filters (tapping an item on a card toggles it),
 // a customer filter (tapping a name on a card shows only that
-// customer's orders; tapping again clears it), which toggle is
+// customer's orders; tapping again clears it), a「有客人備註」toggle
+// (only orders whose 客人備註 column C is filled), which toggle is
 // mid-write, and whether a manual ↻ 載入 refetch is in flight (the
 // button shows「載入緊…」and disables until both queries settle).
 // Staff can also write a 員工備註 per order (column J on the group's
@@ -59,6 +60,7 @@ export function App() {
   const [filter, setFilter] = useState<Filter>("all");
   const [itemFilters, setItemFilters] = useState<string[]>([]);
   const [nameFilter, setNameFilter] = useState<string>("");
+  const [noteOnly, setNoteOnly] = useState(false);
   const [showProducts, setShowProducts] = useState(false);
   const [writeError, setWriteError] = useState<string>("");
   const [refreshing, setRefreshing] = useState(false);
@@ -178,6 +180,7 @@ export function App() {
       // Customer filter: exact name match — a substring would pull in
       // other customers whose names merely contain this one.
       if (nameFilter && o.name !== nameFilter) return false;
+      if (noteOnly && !o.customer_note) return false;
       // Number search matches 訂單編號 only — digits inside product
       // names (240g, 250g…) must not pull in unrelated orders.
       if (nq && !o.order_no.toLowerCase().includes(nq)) return false;
@@ -194,7 +197,9 @@ export function App() {
         o.items.some((it) => it.product.toLowerCase().includes(q))
       );
     });
-  }, [orders, search, numberSearch, filter, itemFilters, nameFilter]);
+  }, [orders, search, numberSearch, filter, itemFilters, nameFilter, noteOnly]);
+
+  const noteCount = useMemo(() => orders.filter((o) => o.customer_note).length, [orders]);
 
   // For each selected product: how much is still unpicked. Always
   // counts 未領取 orders only (whatever the status filter shows),
@@ -255,6 +260,7 @@ export function App() {
               setFilter("all");
               setItemFilters([]);
               setNameFilter("");
+              setNoteOnly(false);
             }}
           >
             {(weeks.data?.tabs ?? []).map((w) => (
@@ -365,6 +371,27 @@ export function App() {
             {refreshing ? t("載入緊…", "Loading…") : t("↻ 載入", "↻ Reload")}
           </button>
         </div>
+        {noteCount > 0 || noteOnly ? (
+          <div>
+            <button
+              type="button"
+              aria-pressed={noteOnly}
+              onClick={() => setNoteOnly((v) => !v)}
+              className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-4 text-sm font-semibold ${
+                noteOnly
+                  ? "border-sky-700 bg-sky-700 text-white dark:border-sky-400 dark:bg-sky-400 dark:text-sky-950"
+                  : "border-(--border) bg-(--surface) text-(--text)"
+              }`}
+            >
+              <span aria-hidden="true">💬</span>
+              {t("只睇有客人備註", "Only orders with customer notes")}
+              <span className={noteOnly ? "opacity-80" : "text-(--dim)"}>
+                {t(`${noteCount} 單`, `(${noteCount})`)}
+              </span>
+              {noteOnly ? <span aria-hidden="true">✕</span> : null}
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {/* Product filter: multi-select. Tapping an item on any card
@@ -520,7 +547,7 @@ export function App() {
       ) : visible.length === 0 ? (
         <div className="mt-10 text-center">
           <p className="text-(--dim)">{t("冇符合嘅訂單。", "No matching orders.")}</p>
-          {numberSearch || search || filter !== "all" || itemFilters.length > 0 || nameFilter ? (
+          {numberSearch || search || filter !== "all" || itemFilters.length > 0 || nameFilter || noteOnly ? (
             <button
               type="button"
               onClick={() => {
@@ -529,6 +556,7 @@ export function App() {
                 setFilter("all");
                 setItemFilters([]);
                 setNameFilter("");
+                setNoteOnly(false);
               }}
               className="mt-3 min-h-11 rounded-lg bg-(--accent) px-4 font-semibold text-(--accent-ink)"
             >
@@ -616,9 +644,6 @@ function OrderCard({
               {order.name}
             </button>
           </p>
-          {order.customer_note ? (
-            <p className="mt-1 text-[13px] text-(--dim)">{t("客人備註：", "Customer note: ")}{order.customer_note}</p>
-          ) : null}
           {done && order.picked_at ? (
             <p className="mt-1 text-[13px] text-(--dim)">{t("領取時間：", "Picked up at: ")}{order.picked_at}</p>
           ) : null}
@@ -633,6 +658,18 @@ function OrderCard({
           {done ? t("已領取", "Picked up") : t("未領取", "Not picked up")}
         </span>
       </div>
+
+      {order.customer_note ? (
+        <div className="mt-3 rounded-xl border-l-4 border-sky-600 bg-sky-50 px-3 py-2 dark:border-sky-400 dark:bg-sky-900/30">
+          <p className="text-[13px] font-semibold text-sky-800 dark:text-sky-300">
+            <span aria-hidden="true">💬 </span>
+            {t("客人備註", "Customer note")}
+          </p>
+          <p className="mt-0.5 whitespace-pre-wrap break-words text-base font-medium leading-snug text-(--text)">
+            {order.customer_note}
+          </p>
+        </div>
+      ) : null}
 
       <ul className="mt-2 divide-y divide-(--border) border-t border-(--border)">
         {order.items.map((item, i) => {

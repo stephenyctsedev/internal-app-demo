@@ -7,7 +7,7 @@
 
 import { demoSeed, type DemoSpreadsheet } from "./demo-data";
 
-const STORAGE_KEY = "demo-sheets-v1";
+const STORAGE_KEY = "demo-sheets-v2";
 const LATENCY_MS = 120;
 
 let db: Record<string, DemoSpreadsheet> | null = null;

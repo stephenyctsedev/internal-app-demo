@@ -1,4 +1,4 @@
-// 團購「只睇有客人備註」filter + customer note box. Run after
+// 團購 備註篩選（客人備註／員工備註）+ customer note box. Run after
 // `node build.mjs groupbuy 團購記錄`:  cd test && node run_gb_custnote.mjs
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ const { chromium } = createRequire(import.meta.url)("playwright");
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 const mock = readFileSync(here("mock.js"), "utf8");
 const url = "file://" + here("../dist/groupbuy.html");
+const GB = "DEMO_GROUPBUY_SHEET_ID";
 const shots = process.env.SHOTS || "";
 
 let failed = 0;
@@ -22,32 +23,43 @@ for (const scheme of ["light", "dark"]) {
   const errs = [];
   page.on("pageerror", (e) => errs.push(String(e)));
   await page.addInitScript(mock);
+  // order #1 gets a staff note (column J); #3 already has a customer note
+  await page.addInitScript((id) => (window.__ss[id].tabs[1].grid[1][9] = "遲啲嚟"), GB);
   await page.goto(url);
   await page.waitForSelector("text=#1", { timeout: 8000 });
-  const cards = () => page.locator("li.rounded-2xl").allInnerTexts();
-  const btn = page.locator("button", { hasText: "只睇有客人備註" });
+  const nos = async () =>
+    (await page.locator("li.rounded-2xl").allInnerTexts()).map((c) => c.match(/#(\d+)/)?.[1]).join(",");
+  const cust = page.locator('[aria-label="按備註篩選"] button', { hasText: "客人備註" });
+  const staff = page.locator('[aria-label="按備註篩選"] button', { hasText: "員工備註" });
+  const card3 = await page.locator("li.rounded-2xl", { hasText: "#3" }).innerText();
 
   if (scheme === "light") {
-    check("toggle shows count", (await btn.innerText()).includes("1 單"), await btn.innerText());
-    check("note box on card #3", (await page.locator("li.rounded-2xl", { hasText: "#3" }).innerText()).match(/客人備註\s*\n\s*204/), await page.locator("li.rounded-2xl", { hasText: "#3" }).innerText());
-    check("no note box on #1", !(await page.locator("li.rounded-2xl", { hasText: "#1" }).innerText()).includes("客人備註"));
+    check("short labels + counts", (await cust.innerText()).replace(/\s+/g, "") === "💬客人備註1" && (await staff.innerText()).replace(/\s+/g, "") === "✎員工備註1",
+      (await cust.innerText()) + " | " + (await staff.innerText()));
+    check("note box on card #3", /客人備註\s*\n\s*204/.test(card3), card3);
   }
   if (shots) await page.screenshot({ path: `${shots}/gb-${scheme}-all.png`, fullPage: true });
-  await btn.click();
-  if (scheme === "light") {
-    const c = await cards();
-    check("filter on: only #3", c.length === 1 && c[0].includes("#3"), JSON.stringify(c));
-    check("aria-pressed", (await btn.getAttribute("aria-pressed")) === "true");
-    // combine with status filter: #3 is unpicked, so 已領取 → empty
-    await page.click('[role=group] button:has-text("已領取")');
-    check("AND with status", (await cards()).length === 0);
-    await page.click("text=清除搜尋同篩選");
-    check("clear resets note filter", (await cards()).length === 3 && (await btn.getAttribute("aria-pressed")) === "false");
-    await btn.click();
-  }
+
+  await cust.click();
+  check(`${scheme}: customer note filter → #3`, (await nos()) === "3", await nos());
+  await cust.click();
+  await staff.click();
+  check(`${scheme}: staff note filter → #1`, (await nos()) === "1", await nos());
+  await cust.click();
+  check(`${scheme}: both on = either note`, (await nos()) === "1,3", await nos());
   if (shots) await page.screenshot({ path: `${shots}/gb-${scheme}-filtered.png`, fullPage: true });
-  await btn.click();
-  check(`${scheme}: toggle off shows all`, (await cards()).length === 3);
+
+  if (scheme === "light") {
+    await page.click('[role=group][aria-label="篩選狀態"] button:has-text("已領取")');
+    check("AND with status", (await nos()) === "", await nos());
+    await page.click("text=清除搜尋同篩選");
+    check("clear resets note filters", (await nos()) === "1,2,3" &&
+      (await cust.getAttribute("aria-pressed")) === "false" && (await staff.getAttribute("aria-pressed")) === "false");
+  } else {
+    await cust.click();
+    await staff.click();
+    check(`${scheme}: toggles off shows all`, (await nos()) === "1,2,3", await nos());
+  }
   check(`${scheme}: no page errors`, errs.length === 0, errs.join("; "));
   await page.close();
 }

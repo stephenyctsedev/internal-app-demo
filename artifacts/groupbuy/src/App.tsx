@@ -10,8 +10,9 @@
 // (訂單編號 only), general search text (姓名／貨品), status filter,
 // selected product filters (tapping an item on a card toggles it),
 // a customer filter (tapping a name on a card shows only that
-// customer's orders; tapping again clears it), a「有客人備註」toggle
-// (only orders whose 客人備註 column C is filled), which toggle is
+// customer's orders; tapping again clears it), 客人備註／員工備註
+// toggles (only orders with that note filled; both on = either note),
+// which toggle is
 // mid-write, and whether a manual ↻ 載入 refetch is in flight (the
 // button shows「載入緊…」and disables until both queries settle).
 // Staff can also write a 員工備註 per order (column J on the group's
@@ -60,7 +61,8 @@ export function App() {
   const [filter, setFilter] = useState<Filter>("all");
   const [itemFilters, setItemFilters] = useState<string[]>([]);
   const [nameFilter, setNameFilter] = useState<string>("");
-  const [noteOnly, setNoteOnly] = useState(false);
+  const [custNoteOnly, setCustNoteOnly] = useState(false);
+  const [staffNoteOnly, setStaffNoteOnly] = useState(false);
   const [showProducts, setShowProducts] = useState(false);
   const [writeError, setWriteError] = useState<string>("");
   const [refreshing, setRefreshing] = useState(false);
@@ -180,7 +182,13 @@ export function App() {
       // Customer filter: exact name match — a substring would pull in
       // other customers whose names merely contain this one.
       if (nameFilter && o.name !== nameFilter) return false;
-      if (noteOnly && !o.customer_note) return false;
+      // Note filters combine with OR: with both on, an order shows when
+      // it has either note.
+      if (
+        (custNoteOnly || staffNoteOnly) &&
+        !((custNoteOnly && o.customer_note) || (staffNoteOnly && o.staff_note))
+      )
+        return false;
       // Number search matches 訂單編號 only — digits inside product
       // names (240g, 250g…) must not pull in unrelated orders.
       if (nq && !o.order_no.toLowerCase().includes(nq)) return false;
@@ -197,9 +205,18 @@ export function App() {
         o.items.some((it) => it.product.toLowerCase().includes(q))
       );
     });
-  }, [orders, search, numberSearch, filter, itemFilters, nameFilter, noteOnly]);
+  }, [orders, search, numberSearch, filter, itemFilters, nameFilter, custNoteOnly, staffNoteOnly]);
 
-  const noteCount = useMemo(() => orders.filter((o) => o.customer_note).length, [orders]);
+  const custNoteCount = useMemo(() => orders.filter((o) => o.customer_note).length, [orders]);
+  const staffNoteCount = useMemo(() => orders.filter((o) => o.staff_note).length, [orders]);
+  const noteChips = (
+    [
+      ["cust", "💬", t("客人備註", "Customer note"), custNoteCount, custNoteOnly, setCustNoteOnly,
+        "border-sky-700 bg-sky-700 text-white dark:border-sky-400 dark:bg-sky-400 dark:text-sky-950"],
+      ["staff", "✎", t("員工備註", "Staff note"), staffNoteCount, staffNoteOnly, setStaffNoteOnly,
+        "border-amber-700 bg-amber-700 text-white dark:border-amber-400 dark:bg-amber-400 dark:text-amber-950"],
+    ] as const
+  ).filter(([, , , count, on]) => count > 0 || on);
 
   // For each selected product: how much is still unpicked. Always
   // counts 未領取 orders only (whatever the status filter shows),
@@ -260,7 +277,8 @@ export function App() {
               setFilter("all");
               setItemFilters([]);
               setNameFilter("");
-              setNoteOnly(false);
+              setCustNoteOnly(false);
+              setStaffNoteOnly(false);
             }}
           >
             {(weeks.data?.tabs ?? []).map((w) => (
@@ -371,25 +389,25 @@ export function App() {
             {refreshing ? t("載入緊…", "Loading…") : t("↻ 載入", "↻ Reload")}
           </button>
         </div>
-        {noteCount > 0 || noteOnly ? (
-          <div>
-            <button
-              type="button"
-              aria-pressed={noteOnly}
-              onClick={() => setNoteOnly((v) => !v)}
-              className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-4 text-sm font-semibold ${
-                noteOnly
-                  ? "border-sky-700 bg-sky-700 text-white dark:border-sky-400 dark:bg-sky-400 dark:text-sky-950"
-                  : "border-(--border) bg-(--surface) text-(--text)"
-              }`}
-            >
-              <span aria-hidden="true">💬</span>
-              {t("只睇有客人備註", "Only orders with customer notes")}
-              <span className={noteOnly ? "opacity-80" : "text-(--dim)"}>
-                {t(`${noteCount} 單`, `(${noteCount})`)}
-              </span>
-              {noteOnly ? <span aria-hidden="true">✕</span> : null}
-            </button>
+        {noteChips.length > 0 ? (
+          <div className="flex flex-wrap gap-2" role="group" aria-label={t("按備註篩選", "Filter by note")}>
+            {noteChips.map(([key, icon, label, count, on, set, onClass]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={on}
+                aria-label={t(`只睇有${label}嘅單（${count} 單）`, `Only orders with a ${label.toLowerCase()} (${count})`)}
+                onClick={() => set((v) => !v)}
+                className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border px-4 text-sm font-semibold ${
+                  on ? onClass : "border-(--border) bg-(--surface) text-(--text)"
+                }`}
+              >
+                <span aria-hidden="true">{icon}</span>
+                {label}
+                <span className={on ? "opacity-80" : "text-(--dim)"}>{count}</span>
+                {on ? <span aria-hidden="true">✕</span> : null}
+              </button>
+            ))}
           </div>
         ) : null}
       </div>
@@ -547,7 +565,7 @@ export function App() {
       ) : visible.length === 0 ? (
         <div className="mt-10 text-center">
           <p className="text-(--dim)">{t("冇符合嘅訂單。", "No matching orders.")}</p>
-          {numberSearch || search || filter !== "all" || itemFilters.length > 0 || nameFilter || noteOnly ? (
+          {numberSearch || search || filter !== "all" || itemFilters.length > 0 || nameFilter || custNoteOnly || staffNoteOnly ? (
             <button
               type="button"
               onClick={() => {
@@ -556,7 +574,8 @@ export function App() {
                 setFilter("all");
                 setItemFilters([]);
                 setNameFilter("");
-                setNoteOnly(false);
+                setCustNoteOnly(false);
+                setStaffNoteOnly(false);
               }}
               className="mt-3 min-h-11 rounded-lg bg-(--accent) px-4 font-semibold text-(--accent-ink)"
             >

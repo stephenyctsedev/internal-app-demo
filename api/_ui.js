@@ -1,5 +1,6 @@
 // Small server-rendered pages for the key flow: the invite (申請) form, a
-// person's own key page (我的鑰匙) and the owner's 管理 page (invite links).
+// person's own key page (我的鑰匙) and the owner's 管理 page (approvals +
+// invite links).
 // Plain HTML + a few lines of JS, no build.
 import { APPS } from "./_lib.js";
 import { LANG_STYLE, langScript, langToggle } from "./_i18n.js";
@@ -46,9 +47,79 @@ input.link{font-size:14px;margin:6px 0 0}
 #f .err{min-height:0;margin:0 0 10px}#f .err:empty,#listErr:empty{display:none}
 #cleanup{margin:4px 0 0;font-size:14px;padding:8px 14px}
 button.danger{background:transparent;color:var(--err);border:1px solid var(--line)}
+.inapp{position:relative;border-color:var(--wait);background:var(--wait-bg);padding-right:44px}
+.inapp .arrow{position:absolute;top:8px;right:14px;font-size:26px;line-height:1;color:var(--wait)}
+.inapp ol{margin:0 0 4px;padding-left:22px;font-weight:600}.inapp ol li{margin:2px 0}
+.tabs{display:flex;gap:4px;background:var(--line);padding:3px;border-radius:12px;margin:4px 0 16px}
+.tabs button{flex:1;background:transparent;color:var(--mute);padding:8px 10px;border-radius:9px}
+.tabs button[aria-selected=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.15)}
+.count{display:inline-block;min-width:20px;padding:0 6px;margin-left:6px;border-radius:99px;background:var(--wait);color:var(--card);font-size:12px;line-height:20px}
+.count[hidden]{display:none}
+.person{display:block;padding:10px 12px;margin:8px 0}.person.wait{border-color:var(--wait)}
+.person .head{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.person .head b{display:inline;margin:0;overflow-wrap:anywhere}
+.person .head .when{font-size:13px;color:var(--mute);flex:1;min-width:0}
+button.link{background:none;border:0;padding:2px 0;font-size:13px;font-weight:600;color:var(--err)}
+.person .app,.person .dv{display:flex;gap:8px;align-items:center;padding:5px 0}
+.person .app img{width:22px;height:22px;border-radius:6px;flex:none}
+.person .app .n{flex:1;min-width:0;font-weight:600;font-size:15px}
+.tag{color:var(--wait);font-size:11px;margin-left:4px;vertical-align:2px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;flex:none}
+.seg button{background:transparent;color:var(--ink);border-radius:0;padding:5px 10px;font-size:13px}
+.seg button+button{border-left:1px solid var(--line)}.seg button.on{background:var(--ink);color:var(--bg)}
+.person .dv{border-top:1px dashed var(--line);margin-top:4px;padding-top:8px;flex-wrap:wrap}
+.person .dv+.dv{margin-top:0}
+.person .dv .t{flex:1;min-width:120px;font-size:14px;font-weight:600}.person .dv .t span{font-weight:400;color:var(--mute);font-size:13px;margin-left:6px}
+.person .dv button{padding:5px 11px;font-size:13px}
+.person .nodev{border-top:1px dashed var(--line);margin:4px 0 0;padding-top:6px;font-size:13px}
+.person .err:empty{display:none}.person .err{margin:6px 0 0;font-size:14px}
+.plist{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.plist .person{border:0;border-radius:0;margin:0}.plist .person+.person{border-top:1px solid var(--line)}
+.plist summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:baseline}.plist summary::-webkit-details-marker{display:none}
+.plist summary b{overflow-wrap:anywhere}.plist summary .sum{flex:1;min-width:0;text-align:right;font-size:13px;color:var(--mute)}
+.plist summary::after{content:"▾";color:var(--mute);font-size:13px}.plist details[open] summary::after{content:"▴"}
+.plist details[open] summary{margin-bottom:4px}.plist>p{margin:0;padding:12px}.plist details[open]{background:var(--bg)}
+input.q{margin:6px 0 4px}#peopleErr:empty{display:none}
 ${LANG_STYLE}`;
 
 const json = (v) => JSON.stringify(v).replace(/</g, "\\u003c");
+
+/** Chat apps' built-in browsers (WeChat above all) can't do passkeys, so
+ *  Face ID never comes up there. From the request's User-Agent:
+ *  null, or { app: "wechat" | "other", os: "ios" | "android" | "desktop" }. */
+export function inAppOf(req) {
+  const ua = String(req?.headers?.["user-agent"] ?? "");
+  let app = null;
+  if (/MicroMessenger|wxwork/i.test(ua)) app = "wechat";
+  else if (/FBAN|FBAV|FB_IAB|Instagram|\bLine\/|DingTalk|\bQQ\/|Weibo|Lark|Feishu/i.test(ua)) app = "other";
+  if (!app) return null;
+  const os = /iPhone|iPad|iPod/i.test(ua) ? "ios" : /Android/i.test(ua) ? "android" : "desktop";
+  return { app, os };
+}
+
+/** In place of the Face ID buttons inside an in-app browser: how to get
+ *  this same page into Safari / Chrome, plus a copy-link fallback. */
+function inAppBox(inApp, L) {
+  const where = inApp.app === "wechat" ? L("微信", "WeChat") : L("呢個 app", "this app");
+  const item =
+    inApp.os === "ios"
+      ? L("「在 Safari 中打開」", "\"Open in Safari\"")
+      : inApp.os === "android"
+        ? L("「在瀏覽器打開」", "\"Open in Browser\"")
+        : L("「用預設瀏覽器打開」", "\"Open in default browser\"");
+  const browser = inApp.os === "ios" ? "Safari" : "Chrome";
+  return `<div class="box inapp"><span class="arrow" aria-hidden="true">↗</span>
+<b>${L(`喺${where}入面用唔到 Face ID／指紋`, `Face ID / fingerprint doesn't work inside ${where}`)}</b>
+<p class="mute">${L(`請用 ${browser} 開呢頁：`, `Please open this page in ${browser}:`)}</p>
+<ol><li>${L("撳右上角「⋯」", "Tap \"⋯\" at the top right")}</li><li>${L(`揀${item}`, `Choose ${item}`)}</li></ol>
+<p class="mute alt">${L(`搵唔到？複製連結，貼去 ${browser} 開。`, `Can't find it? Copy the link and paste it into ${browser}.`)}<button type="button" id="copyLink" class="ghost">${L("複製連結", "Copy link")}</button></p></div>`;
+}
+
+/** Wires #copyLink (if the in-app box is on the page). */
+function inAppScript(L) {
+  return `{const b=document.getElementById("copyLink");if(b)b.addEventListener("click",async()=>{const u=location.href;
+try{await navigator.clipboard.writeText(u)}catch{const t=document.createElement("textarea");t.value=u;t.setAttribute("readonly","");document.body.append(t);t.select();t.setSelectionRange(0,u.length);try{document.execCommand("copy")}catch{}t.remove()}
+b.textContent=${json(L("複製咗 ✓", "Copied ✓"))};setTimeout(()=>b.textContent=${json(L("複製連結", "Copy link"))},2000)})}`;
+}
 
 function shell(lang, title, body, script = "", head = "") {
   return `<!DOCTYPE html><html lang="${lang === "en" ? "en" : "zh-HK"}"><head><meta charset="utf-8" />
@@ -60,20 +131,22 @@ function shell(lang, title, body, script = "", head = "") {
 
 /** /?invite=… — ask for a name; the apps are fixed by the invite code
  *  (the owner decides), so they are only shown, not chosen. */
-export function invitePage(apps, lang = "zh") {
+export function invitePage(apps, lang = "zh", inApp = null) {
   const L = (zh, en) => (lang === "en" ? en : zh);
   const list = apps
     .map((id) => `<li><img src="/icons/${id}.svg" alt="" width="24" height="24" />${esc(L(APPS[id].title, APPS[id].titleEn))}</li>`)
     .join("");
   const body = `<h1>${L("申請鑰匙", "Request a key")}</h1>
 <p class="mute">${L("填好之後，管理員批准咗你先用得。", "Fill this in; you can use it once the admin approves.")}</p>
-<form id="f" novalidate>
+${inApp ? inAppBox(inApp, L) : ""}<form id="f" novalidate${inApp ? " hidden" : ""}>
 <label>${L("你個名", "Your name")}<input type="text" name="name" maxlength="30" autocomplete="name" required /></label>
 <p class="mute" style="margin:0 0 4px">${L("批准之後可以用：", "Once approved you can use:")}</p><ul class="apps">${list}</ul>
 <p class="err" id="err" role="alert"></p>
 <button type="submit">${L("遞交申請", "Submit request")}</button></form>
 <div id="done" hidden><p><span class="pill wait">${L("等緊批准", "Waiting for approval")}</span></p><p>${L("已經遞交申請，等管理員批准。", "Request sent — waiting for the admin to approve.")}</p><p class="mute">${L("轉緊去你嘅鑰匙頁…", "Taking you to your key page…")}</p></div>`;
-  const script = `
+  // In WeChat the form stays hidden: applying there would use up a
+  // one-time link, then the same link in Safari would be dead.
+  const script = `${inAppScript(L)}
 const f=document.getElementById("f"),err=document.getElementById("err"),done=document.getElementById("done");
 f.addEventListener("submit",async(e)=>{e.preventDefault();err.textContent="";
 const name=f.elements.namedItem("name").value.trim();
@@ -95,7 +168,7 @@ err.textContent=r.status===404?${json(L("呢條邀請連結已經用唔到，請
 /** /?key=… (or an app this key can't open here yet) — the person's own
  *  page. `device` is this browser's state: "approved" | "pending" | "none".
  *  With "none" it registers or unlocks this device with a passkey. */
-export function keyPage(user, key, device, passkey, lang = "zh") {
+export function keyPage(user, key, device, passkey, lang = "zh", inApp = null) {
   const L = (zh, en) => (lang === "en" ? en : zh);
   const k = encodeURIComponent(key);
   const shown = Object.keys(APPS).filter((id) => user.ok[id] || user.requested[id]);
@@ -115,6 +188,8 @@ export function keyPage(user, key, device, passkey, lang = "zh") {
   let dev = "";
   if (device === "pending") {
     dev = `<div class="card dev"><div class="t"><b>${L("呢部裝置等緊批准", "This device is waiting for approval")}</b><span class="mute">${L("管理員批准咗就用得，呢頁會自動更新，唔使閂。", "It works once the admin approves. This page updates by itself — no need to close it.")}</span></div></div>`;
+  } else if (device === "none" && inApp) {
+    dev = inAppBox(inApp, L);
   } else if (device === "none") {
     dev = hasDevices
       ? `<div class="dev box"><b>${L("確認呢部裝置", "Confirm this device")}</b><p class="mute">${L("用 Face ID／指紋／螢幕鎖，證明呢部係你登記咗嘅裝置。", "Use Face ID / fingerprint / screen lock to prove this is a device you registered.")}</p>
@@ -156,7 +231,7 @@ ${device === "approved" && waiting ? `<p class="mute">${L("已經通知管理員
       ),
     },
   };
-  const script = `
+  const script = `${inAppScript(L)}
 const C=${json(cfg)},T0=Date.now(),key=new URLSearchParams(location.search).get("key")||"",err=document.getElementById("err");
 const enc=(b)=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/,"");
 const dec=(s)=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")+"===".slice((s.length+3)%4)),(c)=>c.charCodeAt(0));
@@ -192,14 +267,30 @@ if(j.device!==C.device||Object.keys(C.state).some((a)=>j.apps[a]&&(j.apps[a].lev
   return shell(lang, L("我的鑰匙", "My key"), body, script);
 }
 
-/** /?admin=… — the owner's page: pick the apps, make an invite link to
- *  share, and see / stop the links made so far (all in 鑰匙簿 邀請 tab). */
+/** /?admin=… — the owner's page, two tabs:
+ *  批准: everyone in 鑰匙 with their devices, new requests / devices first —
+ *    pick 閱讀／寫入 per app, approve / disable / delete devices, delete a
+ *    person (same as editing 鑰匙 / 裝置 by hand);
+ *  邀請連結: pick the apps, make an invite link to share, and see / stop
+ *    the links made so far (all in 鑰匙簿 邀請 tab). */
 export function adminPage(lang = "zh") {
   const L = (zh, en) => (lang === "en" ? en : zh);
   const appRow = (id, on) =>
     `<label class="chk"><input type="checkbox" name="app" value="${id}"${on ? " checked" : ""} /><img src="/icons/${id}.svg" alt="" />${esc(L(APPS[id].title, APPS[id].titleEn))}</label>`;
-  const body = `<h1>${L("邀請連結", "Invite links")}</h1>
-<p class="mute">${L("揀佢可以申請邊個 app，整一條新連結 WhatsApp 畀佢。佢申請咗之後，你照樣要喺鑰匙簿批准。", "Pick which apps they can ask for, make a new link and send it to them. After they apply you still approve them in the key book.")}</p>
+  const body = `<h1>${L("管理", "Admin")}</h1>
+<div class="tabs" role="tablist"><button type="button" role="tab" id="tabPeople" data-tab="people" aria-controls="people-tab">${L("批准", "Approve")}<span class="count" id="count" hidden></span></button><button type="button" role="tab" id="tabInvites" data-tab="invites" aria-controls="invites-tab">${L("邀請連結", "Invite links")}</button></div>
+<section id="people-tab" role="tabpanel" aria-labelledby="tabPeople">
+<p class="mute">${L("每個 app 揀「閱讀」（只睇）或「寫入」（可以改），再批准佢部裝置。<span class=\"tag\">●</span> = 佢有申請。", "Pick View or Edit for each app, then approve their device. <span class=\"tag\">●</span> = they asked for it.")}</p>
+<p class="err" id="peopleErr" role="alert"></p>
+<div id="pendBox" hidden><h2>${L("等緊批准", "Waiting for approval")}</h2><div id="pending"></div></div>
+<p class="mute" id="allDone" hidden>${L("冇嘢等緊批准 ✓", "Nothing waiting for approval ✓")}</p>
+<div id="restBox" hidden><h2>${L("全部用家", "Everyone")}</h2>
+<input type="text" class="q" id="q" placeholder="${L("搵名…", "Search names…")}" aria-label="${L("搵名", "Search names")}" autocomplete="off" hidden />
+<div id="people" class="plist"><p class="mute">${L("載入緊…", "Loading…")}</p></div></div>
+<div class="note mute"><p>${L("同喺鑰匙簿「鑰匙」／「裝置」tab 改一樣，最多 30 秒生效。唔認識嘅人或者裝置：唔好批准，刪咗佢。", "Same as editing the 鑰匙 / 裝置 tabs in the key book; takes effect within 30 s. Someone or a device you don't recognise: don't approve — delete it.")}</p></div>
+</section>
+<section id="invites-tab" role="tabpanel" aria-labelledby="tabInvites" hidden>
+<p class="mute">${L("揀佢可以申請邊個 app，整一條新連結 WhatsApp 畀佢。佢申請咗之後，喺「批准」tab 批准佢。", "Pick which apps they can ask for, make a new link and send it to them. After they apply, approve them in the Approve tab.")}</p>
 <form id="f" class="box" novalidate>
 <b>${L("可以申請", "Can ask for")}</b>
 ${appRow("stock", true)}${appRow("groupbuy", false)}
@@ -221,10 +312,12 @@ ${appRow("stock", true)}${appRow("groupbuy", false)}
 <div id="legacyBox" hidden><h2>${L("舊邀請碼", "Old invite codes")}</h2>
 <p class="mute">${L("以前「設定」tab 嘅固定邀請碼，之前 share 咗出去嘅連結仲用得。移除 = 即刻用唔到（已經申請咗嘅人唔受影響）。", "The fixed codes from the 設定 tab. Links you shared with them still work. Remove = they stop working at once (people who already applied aren't affected).")}</p>
 <div id="legacy"></div></div>
-<div class="note mute"><p>${L("停用 = 條連結即刻用唔到（已經申請咗嘅人唔受影響，佢哋喺「鑰匙」tab 管）。連結都記喺鑰匙簿「邀請」tab，喺嗰度刪行一樣係停用。", "Stop = the link stops working at once (people who already applied aren't affected — manage them in the 鑰匙 tab). Links are also kept in the key book's 邀請 tab; deleting a row there stops it too.")}</p>
-<p>${L("呢頁嘅網址係你自己用嘅，唔好畀人。換網址：喺「設定」tab 改「管理碼」。", "This page's address is for you only — don't share it. To change it, edit 管理碼 in the 設定 tab.")}</p></div>`;
+<div class="note mute"><p>${L("停用 = 條連結即刻用唔到（已經申請咗嘅人唔受影響，佢哋喺「批准」tab 管）。連結都記喺鑰匙簿「邀請」tab，喺嗰度刪行一樣係停用。", "Stop = the link stops working at once (people who already applied aren't affected — manage them in the Approve tab). Links are also kept in the key book's 邀請 tab; deleting a row there stops it too.")}</p></div>
+</section>
+<div class="note mute"><p>${L("呢頁嘅網址係你自己用嘅，唔好畀人。換網址：喺「設定」tab 改「管理碼」。", "This page's address is for you only — don't share it. To change it, edit 管理碼 in the 設定 tab.")}</p></div>`;
   const cfg = {
     apps: Object.fromEntries(Object.keys(APPS).map((id) => [id, L(APPS[id].title, APPS[id].titleEn)])),
+    short: Object.fromEntries(Object.keys(APPS).map((id) => [id, L(APPS[id].label, APPS[id].titleEn)])),
     m: {
       pick: L("最少揀一個 app。", "Pick at least one app."),
       fail: L("做唔到，請再試一次。", "That didn't work — please try again."),
@@ -246,12 +339,30 @@ ${appRow("stock", true)}${appRow("groupbuy", false)}
       waText: L("你好！撳呢條連結申請用 {apps}：", "Hi! Tap this link to request access to {apps}: "),
       old: L("舊邀請碼", "Old code"),
       fixed: L("「設定」tab · 唔限次數 · 唔會過期", "設定 tab · no limit · never expires"),
-      remove: L("移除", "Remove"),
+      removeOld: L("移除", "Remove"),
       confirmOld: L("移除呢個舊邀請碼？之前用佢 share 出去嘅連結會變死網頁。", "Remove this old code? Links shared with it will show the dead page."),
       cleanup: L("清走過咗期／用完嘅（{n} 條）", "Clear expired / used-up links ({n})"),
       confirmCleanup: L("清走 {n} 條過咗期／用完嘅連結？", "Clear {n} expired / used-up links?"),
       sep: L("、", ", "),
       time: L("（Winnipeg 時間）", " (Winnipeg time)"),
+      none: L("冇", "None"),
+      read: L("閱讀", "View"),
+      write: L("寫入", "Edit"),
+      askedFor: L("有申請", "Requested"),
+      at: L("申請時間：", "Applied: "),
+      noDev: L("未登記裝置（佢要喺鑰匙頁撳「登記呢部裝置」）", "No device yet (they tap \"Register this device\" on their key page)"),
+      approve: L("批准", "Approve"),
+      disable: L("停用", "Disable"),
+      remove: L("刪除", "Delete"),
+      removePerson: L("刪除呢個人", "Delete this person"),
+      confirmOff: L("停用「{d}」？呢部裝置即刻開唔到 app，之後可以再批准。", "Disable \"{d}\"? This device can't open the apps until you approve it again."),
+      confirmDev: L("刪除「{d}」？佢要喺嗰部機重新登記先用得返。", "Delete \"{d}\"? They'll have to register it again to use it."),
+      confirmPerson: L("刪除「{n}」？佢條 key 同所有裝置即刻用唔到，冇得還原。", "Delete \"{n}\"? Their key and every device stop working at once. This can't be undone."),
+      noApps: L("未批准任何 app", "no apps approved"),
+      nDevices: L("{n} 部", "{n} dev."),
+      noName: L("（冇名）", "(no name)"),
+      nobody: L("未有人申請。", "Nobody has applied yet."),
+      device: L("裝置", "Device"),
     },
   };
   const script = `
@@ -262,7 +373,7 @@ const linkOf=(code)=>location.origin+"/?invite="+encodeURIComponent(code);
 const names=(apps)=>apps.map((a)=>C.apps[a]).join(M.sep);
 async function call(body){let r;try{r=await fetch("/api/access",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...body,admin})})}
 catch{throw new Error(M.offline)}const j=await r.json().catch(()=>({}));
-if(r.status===404&&!body.code&&!body.label)throw new Error(M.gone);if(!r.ok)throw Object.assign(new Error((j.error&&j.error.message)||M.fail),{status:r.status});return j}
+if(r.status===404&&!body.code&&!body.label&&!body.user&&!body.device)throw new Error(M.gone);if(!r.ok)throw Object.assign(new Error((j.error&&j.error.message)||M.fail),{status:r.status});return j}
 async function copy(text,btn){try{await navigator.clipboard.writeText(text)}catch{const t=el("textarea");t.value=text;document.body.append(t);t.select();document.execCommand("copy");t.remove()}
 const was=btn.textContent;btn.textContent=M.copied+" ✓";setTimeout(()=>btn.textContent=was,1600)}
 function show(inv){const link=linkOf(inv.code);$("out").hidden=false;$("link").value=link;$("outApps").textContent=" · "+names(inv.apps);
@@ -287,13 +398,60 @@ try{await call({action:"admin-cleanup"});await load()}catch(e){$("listErr").text
 const lg=$("legacy");lg.replaceChildren();$("legacyBox").hidden=!d.legacy.length;
 for(const o of d.legacy){const head=el("div",{class:"head"});for(const a of o.apps)head.append(el("img",{src:"/icons/"+a+".svg",alt:""}));
 head.append(el("b",{},names(o.apps)),el("span",{class:"pill no"},M.old));
-const x=el("button",{type:"button",class:"danger"},M.remove);
+const x=el("button",{type:"button",class:"danger"},M.removeOld);
 x.onclick=async()=>{if(!confirm(M.confirmOld))return;x.disabled=true;$("listErr").textContent="";
 try{await call({action:"admin-remove-legacy",label:o.label});await load()}catch(e){$("listErr").textContent=e.message;x.disabled=false}};
 lg.append(el("div",{class:"box inv"},head,el("p",{class:"meta"},o.label+" · "+M.fixed),el("div",{class:"acts"},x)))}}
-let retry=0; // Google's per-minute limit: the list tries again by itself
-async function load(){clearTimeout(retry);try{render(await call({action:"admin-list"}));$("listErr").textContent=""}catch(e){$("list").replaceChildren();$("listErr").textContent=e.message;
+// --- 批准 tab: people + their devices ---
+const opened=new Set();let people=[];
+const lv=(p,a)=>p.level[a]??null;
+const day=(t)=>String(t||"").slice(5); // "2026-11-27 23:46" → "11-27 23:46"
+function personBody(p,card){const kids=[];
+for(const a of Object.keys(C.apps)){const seg=el("div",{class:"seg",role:"group","aria-label":C.apps[a]});
+for(const[v,t]of[[null,M.none],["read",M.read],["write",M.write]]){const on=lv(p,a)===v;
+const b=el("button",{type:"button",class:on?"on":"","aria-pressed":String(on),"data-app":a,"data-level":v??""},t);
+b.onclick=()=>{if(lv(p,a)!==v)act(card,{action:"admin-set-level",user:p.id,app:a,level:v})};seg.append(b)}
+const n=el("span",{class:"n"},C.short[a]);if(p.requested[a])n.append(el("span",{class:"tag",title:M.askedFor,"aria-label":M.askedFor},"●"));
+kids.push(el("div",{class:"app"},el("img",{src:"/icons/"+a+".svg",alt:""}),n,seg))}
+if(!p.devices.length)kids.push(el("p",{class:"mute nodev"},M.noDev));
+for(const d of p.devices){const label=d.label||M.device,row=el("div",{class:"dv"},el("div",{class:"t"},label,el("span",{},day(d.at))));
+if(!d.ok){const b=el("button",{type:"button","data-act":"approve"},M.approve);b.onclick=()=>act(card,{action:"admin-device",device:d.id,ok:true});row.append(b)}
+else{const b=el("button",{type:"button",class:"ghost","data-act":"disable"},M.disable);b.onclick=()=>{if(confirm(M.confirmOff.replace("{d}",label)))act(card,{action:"admin-device",device:d.id,ok:false})};row.append(b)}
+const x=el("button",{type:"button",class:"danger","data-act":"remove"},M.remove);x.onclick=()=>{if(confirm(M.confirmDev.replace("{d}",label)))act(card,{action:"admin-remove-device",device:d.id})};row.append(x);
+kids.push(row)}
+kids.push(el("p",{class:"err",role:"alert"}));return kids}
+function personHead(p,card,named=true){const del=el("button",{type:"button",class:"link","data-act":"remove-person"},M.removePerson);
+del.onclick=()=>{if(confirm(M.confirmPerson.replace("{n}",p.name||M.noName)))act(card,{action:"admin-remove-person",user:p.id})};
+const when=el("span",{class:"when"},(named?"":M.at)+day(p.asked));return el("div",{class:"head"},...(named?[el("b",{},p.name||M.noName)]:[]),when,del)}
+function personCard(p){if(p.pending){const card=el("div",{class:"box person wait","data-id":p.id});card.append(personHead(p,card),...personBody(p,card));return card}
+const card=el("details",{class:"person","data-id":p.id});if(opened.has(p.id))card.open=true;
+card.ontoggle=()=>{card.open?opened.add(p.id):opened.delete(p.id)};
+const lvl=Object.keys(C.apps).filter((a)=>lv(p,a)).map((a)=>C.short[a]+" "+(lv(p,a)==="write"?M.write:M.read)).join(" · ")||M.noApps;
+card.append(el("summary",{},el("b",{},p.name||M.noName),el("span",{class:"sum"},lvl+" · "+M.nDevices.replace("{n}",p.devices.length))),personHead(p,card,false),...personBody(p,card));return card}
+function renderPeople(list){people=list;const pend=list.filter((p)=>p.pending),rest=list.filter((p)=>!p.pending);
+$("count").textContent=pend.length;$("count").hidden=!pend.length;
+$("pendBox").hidden=!pend.length;$("pending").replaceChildren(...pend.map(personCard));
+$("allDone").hidden=!!pend.length||!list.length;
+const q=$("q").value.trim().toLowerCase();$("q").hidden=rest.length<6;
+$("restBox").hidden=!rest.length&&list.length>0;
+$("people").replaceChildren(...(list.length?rest.filter((p)=>!q||(p.name||"").toLowerCase().includes(q)).map(personCard):[el("p",{class:"mute"},M.nobody)]))}
+$("q").addEventListener("input",()=>renderPeople(people));
+async function act(card,body){const btns=card.querySelectorAll("button");btns.forEach((b)=>b.disabled=true);const err=card.querySelector(".err");err.textContent="";
+try{renderPeople((await call(body)).people);$("peopleErr").textContent=""}catch(e){btns.forEach((b)=>b.disabled=false);err.textContent=e.message;
+if(e.status===404)setTimeout(load,1500)}}
+// --- tabs ---
+function showTab(t){for(const b of document.querySelectorAll(".tabs button"))b.setAttribute("aria-selected",String(b.dataset.tab===t));
+$("people-tab").hidden=t!=="people";$("invites-tab").hidden=t!=="invites";
+try{localStorage.setItem("admin.tab",t)}catch{}history.replaceState(null,"",location.pathname+location.search+"#"+t)}
+for(const b of document.querySelectorAll(".tabs button"))b.addEventListener("click",()=>showTab(b.dataset.tab));
+addEventListener("hashchange",()=>{const t=location.hash.slice(1);if(t==="people"||t==="invites")showTab(t)});
+{let t=location.hash.slice(1);if(t!=="people"&&t!=="invites"){t="people";try{if(localStorage.getItem("admin.tab")==="invites")t="invites"}catch{}}showTab(t)}
+let retry=0,loadedAt=0; // Google's per-minute limit: the list tries again by itself
+async function load(){clearTimeout(retry);try{const d=await call({action:"admin-list"});loadedAt=Date.now();render(d);renderPeople(d.people);$("listErr").textContent="";$("peopleErr").textContent=""}
+catch(e){$("list").replaceChildren();$("listErr").textContent=e.message;if(!people.length)$("people").replaceChildren();$("peopleErr").textContent=e.message;
 if(e.status===429)retry=setTimeout(load,30000)}}
+// Back on this page (e.g. from the 新申請 email): show what's new.
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&Date.now()-loadedAt>15000)load()});
 f.addEventListener("submit",async(e)=>{e.preventDefault();err.textContent="";
 const apps=[...f.querySelectorAll("input[name=app]:checked")].map((x)=>x.value);
 if(!apps.length){err.textContent=M.pick;return}
@@ -309,5 +467,5 @@ load();`;
 <link rel="apple-touch-icon" href="/icons/admin-180.png" />
 <link rel="manifest" href="/icons/admin.webmanifest" />
 <meta name="apple-mobile-web-app-title" content="${L("邀請", "Invites")}" />`;
-  return shell(lang, L("邀請連結", "Invite links"), body, script, head);
+  return shell(lang, L("管理", "Admin"), body, script, head);
 }

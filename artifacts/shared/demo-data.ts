@@ -13,7 +13,7 @@ export const DEMO_GROUPBUY_SHEET_ID = "DEMO_GROUPBUY_SHEET_ID";
 
 const ITEMS_HEADER = ["貨品編號", "來源貨單", "英文名", "中文名", "包裝/規格", "條碼", "數量", "單位", "儲存", "低存量提示", "備註", "最後更新", "貨架狀態"];
 const MOVES_HEADER = ["ID", "日期", "貨品ID", "貨品", "變動", "種類", "備註"];
-const ORDERS_HEADER = ["訂單編號", "姓名", "客人備註", "貨品", "數量", "單位", "備註", "已領取", "領取日期時間"];
+const ORDERS_HEADER = ["訂單編號", "姓名", "客人備註", "貨品", "數量", "單位", "備註", "已領取", "領取日期時間", "員工備註"];
 
 // code, source, English, Chinese, packing, barcode, qty, unit, storage, low, notes, updated, shelf
 const ITEMS: string[][] = [
@@ -51,14 +51,14 @@ const MOVES: string[][] = [
 ];
 
 type Line = [string, string, string, string, string];
-type DemoOrder = { no: number; name: string; note: string; lines: Line[]; picked?: string };
+type DemoOrder = { no: number; name: string; note: string; lines: Line[]; picked?: string; staff?: string };
 
 function orderRows(orders: DemoOrder[]): string[][] {
   const rows: string[][] = [ORDERS_HEADER];
   for (const o of orders) {
     o.lines.forEach(([product, qty, unit, note], i) => {
       const row = [String(o.no), o.name, o.note, product, qty, unit, note];
-      if (i === 0) row.push(o.picked ? "TRUE" : "FALSE", o.picked ?? "");
+      if (i === 0) row.push(o.picked ? "TRUE" : "FALSE", o.picked ?? "", o.staff ?? "");
       rows.push(row);
     });
   }
@@ -77,12 +77,12 @@ const WEEK_2: DemoOrder[] = [
   { no: 1, name: "Alice", note: "", lines: [["無激素雞翅", "15", "Lb", "", ""], ["蒲燒鰻魚", "2", "包", "", ""]] },
   { no: 2, name: "小明", note: "", picked: "2026-11-23 10:00", lines: [["無激素雞翅", "5", "Lb", "", ""], ["鮑魚", "3", "包", "", ""]] },
   { no: 3, name: "Ben", note: "要袋", lines: [["紫芋卷", "2", "包", "", ""]] },
-  { no: 4, name: "陳太", note: "下晝先到", lines: [["鮮蝦肉燒賣", "4", "包", "", ""], ["鮮竹卷", "2", "包", "", ""], ["台式芋頭糕", "1", "條", "", ""]] },
+  { no: 4, name: "陳太", note: "下晝先到", staff: "已打電話，會 3 點左右到", lines: [["鮮蝦肉燒賣", "4", "包", "", ""], ["鮮竹卷", "2", "包", "", ""], ["台式芋頭糕", "1", "條", "", ""]] },
   { no: 5, name: "Cindy", note: "", picked: "2026-11-23 10:25", lines: [["走地雞", "2", "隻", "", ""]] },
   { no: 6, name: "李生", note: "", lines: [["26-30 白蝦肉", "2", "包", "", ""], ["豬肉丸", "1", "包", "", ""]] },
   { no: 7, name: "Emily", note: "代朋友取", lines: [["紅豆包", "2", "包", "", ""], ["芝麻球", "1", "包", "", ""]] },
   { no: 8, name: "Frank", note: "", picked: "2026-11-23 11:15", lines: [["韭菜雞蛋水餃", "3", "包", "", ""]] },
-  { no: 9, name: "黃小姐", note: "", lines: [["鮮竹卷", "4", "包", "", ""], ["蒲燒鰻魚", "1", "包", "", ""]] },
+  { no: 9, name: "黃小姐", note: "", staff: "鰻魚缺貨，下星期補", lines: [["鮮竹卷", "4", "包", "", ""], ["蒲燒鰻魚", "1", "包", "", ""]] },
   { no: 10, name: "Grace", note: "", lines: [["無激素雞翅", "10", "Lb", "", ""], ["台式芋頭糕", "1", "條", "", ""]] },
   { no: 11, name: "David", note: "", lines: [["走地雞", "1", "隻", "", ""], ["鮑魚", "2", "包", "", ""]] },
   { no: 12, name: "Alice", note: "第二張單", lines: [["鮮蝦肉燒賣", "2", "包", "", ""]] },

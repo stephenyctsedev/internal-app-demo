@@ -51,4 +51,6 @@ npx tsc -p tsconfig.json              # 型別檢查
 ```bash
 pip install playwright && playwright install chromium
 cd test && python3 run_gb.py && python3 run_wh.py && python3 run_wh2.py
+node run_gb_note.mjs                  # 團購員工備註（J 欄）：新增／修改／清除、同事改過的不會被覆蓋、J 欄被佔用時不會亂寫
+node run_gb_custnote.mjs              # 團購備註篩選（客人備註／員工備註）、客人備註藍色框
 ```

@@ -6,14 +6,14 @@
 // docs/invites.html, docs/invite.html and docs/key.html. Nothing leaves the
 // browser: no Google, no emails.
 //
-// Left out on purpose: the passkey (Face ID / fingerprint) device step; the
-// demo key page treats this browser as an approved device. The owner's
-// approval, which really happens by ticking the person's row in the key
-// book Sheet, is a button on the demo key page.
+// Left out on purpose: the passkey (Face ID / fingerprint) step. Applying
+// adds this browser to the person's devices as if it had been registered,
+// waiting for approval. The owner approves on the admin page's Approve tab
+// (as in the real app), or with a shortcut button on the demo key page.
 import { adminPage, invitePage, keyPage } from "../../api/_ui.js";
 import { langScript, langToggle, localize } from "../../api/_i18n.js";
 
-const STORE = "demo-access-v1";
+const STORE = "demo-access-v2";
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
 const APP_IDS = ["stock", "groupbuy"];
@@ -24,6 +24,17 @@ const APP_PAGE = { stock: "warehouse.html", groupbuy: "groupbuy.html" };
 const winnipegAt = (ms) => new Date(ms - 5 * HOUR).toISOString().slice(0, 16).replace("T", " ");
 const ABC = "23456789abcdefghjkmnpqrstuvwxyz";
 const randomCode = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => ABC[b % ABC.length]).join("");
+const randomHex = (bytes) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+/** Same labels as deviceLabel() in api/_access.js. */
+function deviceLabel(ua = navigator.userAgent) {
+  const os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android"
+    : /Macintosh/.test(ua) ? (/Mobile/.test(ua) ? "iPad" : "Mac") : /Windows/.test(ua) ? "Windows"
+    : /CrOS/.test(ua) ? "Chromebook" : /Linux/.test(ua) ? "Linux" : "裝置";
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const br = standalone ? "主畫面 app" : /Edg/.test(ua) ? "Edge" : /SamsungBrowser/.test(ua) ? "Samsung"
+    : /CriOS|Chrome/.test(ua) ? "Chrome" : /FxiOS|Firefox/.test(ua) ? "Firefox" : /Safari/.test(ua) ? "Safari" : "瀏覽器";
+  return `${os} · ${br}`;
+}
 const inviteState = (i, now = winnipegAt(Date.now())) =>
   i.expires && i.expires <= now ? "expired" : i.max !== null && i.used >= i.max ? "used" : "ok";
 
@@ -40,10 +51,15 @@ const L = (zh, en) => (lang === "en" ? en : zh);
 
 // --- the demo key book --------------------------------------------------------
 
-/** Sample 邀請 rows (oldest first, like the tab) and one old fixed code. */
+/** Sample 邀請 rows (oldest first, like the tab), one old fixed code, and
+ *  sample people (鑰匙 rows, oldest first) with their 裝置 rows: two are
+ *  waiting, so the Approve tab has something to do. All names are made up. */
 function seed() {
   const now = Date.now();
   const at = (h) => winnipegAt(now + h * HOUR);
+  const flags = (stock, groupbuy) => ({ stock, groupbuy });
+  const device = (label, h, ok) => ({ id: randomCode(22), label, at: at(h), ok });
+  const person = (name, h, requested, level, devices) => ({ key: randomCode(32), id: randomHex(32), name, asked: at(h), requested, level, devices });
   return {
     invites: [
       { code: "k7m2p9qr4tvx8wza", apps: ["groupbuy"], note: "Pickup helper", created: at(-9 * 24), expires: at(-2 * 24), max: 1, used: 0 },
@@ -52,7 +68,12 @@ function seed() {
       { code: "w9t3e6vb2pz8hn4c", apps: ["stock"], note: "New packer", created: at(-2), expires: at(7 * 24 - 2), max: 1, used: 0 },
     ],
     legacy: [{ label: "倉庫邀請碼", apps: ["stock"], code: "s8f2k6x4q9ma3e7d" }],
-    users: [],
+    users: [
+      person("Warehouse PC", -20 * 24, flags(true, false), flags("write", null), [device("Windows · Edge", -20 * 24 + 1, true)]),
+      person("Mei", -3 * 24, flags(true, true), flags("write", "read"), [device("iPhone · Safari", -3 * 24 + 1, true), device("iPhone · 主畫面 app", -3 * 24 + 2, true)]),
+      person("Tony", -2 * 24, flags(false, true), flags(null, "read"), [device("Android · Chrome", -2 * 24 + 1, true), device("Mac · Chrome", -5, false)]),
+      person("Ka Yan", -26, flags(true, false), flags(null, null), [device("iPhone · Safari", -25, false)]),
+    ],
   };
 }
 
@@ -64,7 +85,10 @@ function load() {
   } catch {
     db = null;
   }
-  if (!db || !Array.isArray(db.invites)) db = seed();
+  if (!db || !Array.isArray(db.invites)) {
+    db = seed(); // ids are random: keep them, so every tab sees the same ones
+    save();
+  }
   return db;
 }
 function save() {
@@ -100,6 +124,37 @@ const userOf = (key) => {
   if (!u) throw new HttpError(404, "not found");
   return u;
 };
+const okOf = (u) => Object.fromEntries(APP_IDS.map((a) => [a, !!u.level[a]]));
+/** This browser's state on the key page: any approved device counts (the
+ *  demo has no passkey to tell them apart). */
+const deviceStateOf = (u) => (u.devices.some((d) => d.ok) ? "approved" : u.devices.length ? "pending" : "none");
+
+/** Same answer as peopleOf() in api/_access.js: newest first, devices newest
+ *  first, `pending` = asked for an app that isn't set, or a device waits. */
+const peopleOf = () =>
+  load()
+    .users.map((u) => ({
+      id: u.id,
+      name: u.name,
+      asked: u.asked,
+      requested: u.requested,
+      level: u.level,
+      devices: u.devices.map(({ id, label, at, ok }) => ({ id, label, at, ok })).reverse(),
+      pending: APP_IDS.some((a) => u.requested[a] && !u.level[a]) || u.devices.some((d) => !d.ok),
+    }))
+    .reverse();
+const personOf = (id) => {
+  const u = typeof id === "string" && id ? load().users.find((x) => x.id === id) : null;
+  if (!u) throw new HttpError(404, "搵唔到呢個人，可能已經喺鑰匙簿刪咗。");
+  return u;
+};
+const deviceOf = (id) => {
+  for (const u of load().users) {
+    const d = typeof id === "string" && id ? u.devices.find((x) => x.id === id) : null;
+    if (d) return { u, d };
+  }
+  throw new HttpError(404, "搵唔到呢部裝置，可能已經喺鑰匙簿刪咗。");
+};
 
 /** The demo /api/access: same actions, answers and messages as api/access.js. */
 function handle(b) {
@@ -110,7 +165,34 @@ function handle(b) {
       return {
         invites: d.invites.map(({ code, apps, note, created, expires, max, used }) => ({ code, apps, note, created, expires, max, used, state: inviteState({ expires, max, used }, now) })).reverse(),
         legacy: d.legacy.map(({ label, apps }) => ({ label, apps })),
+        people: peopleOf(),
       };
+    }
+    case "admin-people":
+      return { people: peopleOf() };
+    case "admin-set-level": {
+      const want = b.level ?? null;
+      if (!APP_IDS.includes(b.app) || !(want === null || want === "read" || want === "write")) throw new HttpError(400, "揀唔啱。");
+      personOf(b.user).level[b.app] = want;
+      save();
+      return { people: peopleOf() };
+    }
+    case "admin-device": {
+      deviceOf(b.device).d.ok = b.ok === true;
+      save();
+      return { people: peopleOf() };
+    }
+    case "admin-remove-device": {
+      const { u, d: dev } = deviceOf(b.device);
+      u.devices.splice(u.devices.indexOf(dev), 1);
+      save();
+      return { people: peopleOf() };
+    }
+    case "admin-remove-person": {
+      const u = personOf(b.user);
+      d.users.splice(d.users.indexOf(u), 1);
+      save();
+      return { people: peopleOf() };
     }
     case "admin-create": {
       const apps = APP_IDS.filter((a) => Array.isArray(b.apps) && b.apps.includes(a));
@@ -150,9 +232,12 @@ function handle(b) {
       if (!inv) throw new HttpError(404, "not found");
       const name = clean(b.name, 30);
       if (!name) throw new HttpError(400, "請填你個名。");
-      if (d.users.filter((u) => !u.ok.stock && !u.ok.groupbuy).length >= 20) throw new HttpError(429, "而家等緊批准嘅申請太多，請直接搵管理員。");
+      if (d.users.filter((u) => !u.level.stock && !u.level.groupbuy).length >= 20) throw new HttpError(429, "而家等緊批准嘅申請太多，請直接搵管理員。");
       const flags = (v) => Object.fromEntries(APP_IDS.map((a) => [a, v(a)]));
-      const user = { key: randomCode(32), name, requested: flags((a) => inv.apps.includes(a)), ok: flags(() => false), level: flags(() => null) };
+      const at = winnipegAt(Date.now());
+      // The real app registers the device with a passkey on the key page;
+      // the demo adds this browser straight away, waiting for approval.
+      const user = { key: randomCode(32), id: randomHex(32), name, asked: at, requested: flags((a) => inv.apps.includes(a)), level: flags(() => null), devices: [{ id: randomCode(22), label: deviceLabel(), at, ok: false }] };
       d.users.push(user);
       if (!inv.label) inv.used += 1;
       save();
@@ -160,7 +245,7 @@ function handle(b) {
     }
     case "status": {
       const u = userOf(b.key);
-      return { name: u.name, apps: Object.fromEntries(APP_IDS.map((a) => [a, { ok: u.ok[a], level: u.level[a], requested: u.requested[a] }])), device: "approved" };
+      return { name: u.name, apps: Object.fromEntries(APP_IDS.map((a) => [a, { ok: !!u.level[a], level: u.level[a], requested: u.requested[a] }])), device: deviceStateOf(u) };
     }
     default:
       throw new HttpError(400, "bad request");
@@ -179,6 +264,7 @@ window.fetch = async (input, init = {}) => {
     // empty body
   }
   const reply = (status, v) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
+  db = null; // read the key book again: the admin page may be open in another tab
   try {
     return reply(200, handle(body));
   } catch (e) {
@@ -215,7 +301,12 @@ const tip = (...lines) => `<div class="demo-tip" role="note">${lines.map((l) => 
 /** Demo strip at the top of <main>, an optional note, and the demo CSS. */
 function decorate(html, note = "") {
   html = swap(html, "</style>", DEMO_STYLE + "</style>");
-  return swap(html, '<main><div class="top">', `<main>${strip()}<div class="top">`).replace(/<\/h1>\s*<p class="mute">[^]*?<\/p>/, (m) => m + note);
+  html = swap(html, '<main><div class="top">', `<main>${strip()}<div class="top">`);
+  if (!note) return html;
+  // After the intro line under the heading, or (admin page: tabs come
+  // next) straight after the heading.
+  const intro = /<\/h1>\s*<p class="mute">[^]*?<\/p>/;
+  return intro.test(html) ? html.replace(intro, (m) => m + note) : swap(html, /<\/h1>/, (m) => m + note);
 }
 
 /** Stand-in for the real "blank page" (bad / stopped / used-up link). */
@@ -240,8 +331,8 @@ function adminDemo() {
     html,
     tip(
       L(
-        "呢頁係老闆自己用嘅（真網址：/?admin=管理碼）。整一條連結，再撳「開啟（示範）」扮收到 WhatsApp 嘅員工申請。",
-        "This is the owner's own page (real address: /?admin=&lt;admin code&gt;). Make a link, then tap “Open it (demo)” to play the staff member who got it on WhatsApp.",
+        "呢頁係老闆自己用嘅（真網址：/?admin=管理碼）。「批准」tab 有兩個示範用家等緊你批；「邀請連結」tab 整一條連結，再撳「開啟（示範）」扮收到 WhatsApp 嘅員工申請，之後返嚟呢度批准佢。",
+        "This is the owner's own page (real address: /?admin=&lt;admin code&gt;). The Approve tab has two sample people waiting for you. On Invite links, make a link, then tap “Open it (demo)” to play the staff member who got it on WhatsApp — then come back here to approve them.",
       ),
       sample ? `<a href="invite.html?invite=${sample.code}">${L("或者試下一條示範連結 →", "Or try a sample link →")}</a>` : "",
     ),
@@ -274,19 +365,26 @@ function keyDemo() {
       L("示範鑰匙簿入面冇呢條鑰匙（可能還原咗資料）。", "This key isn't in the demo key book (the data may have been reset)."),
     );
   }
+  // The owner deleted every device of theirs: the real person registers
+  // this device again with Face ID; the demo does it for them.
+  if (!u.devices.length) {
+    u.devices.push({ id: randomCode(22), label: deviceLabel(), at: winnipegAt(Date.now()), ok: false });
+    save();
+  }
+  const device = deviceStateOf(u);
   const passkey = { rpId: location.hostname, create: "", get: "", userId: "", creds: [] };
-  let html = relative(keyPage(u, key, "approved", passkey, lang));
+  let html = relative(keyPage({ name: u.name, requested: u.requested, level: u.level, ok: okOf(u) }, key, device, passkey, lang));
   html = html.replace(/href="\/\?app=(\w+)&amp;key=[^"]*"/g, (_, id) => `href="${APP_PAGE[id]}"`);
-  const waiting = APP_IDS.some((a) => u.requested[a] && !u.ok[a]);
+  const waiting = device !== "approved" || APP_IDS.some((a) => u.requested[a] && !u.level[a]);
   const note = waiting
     ? tip(
         L(
-          "真系統入面，老闆喺鑰匙簿 Sheet 剔你嗰行就批准咗，呢頁會自己更新。示範版可以自己扮老闆：",
-          "In the real app the owner approves you by ticking your row in the key book Sheet, and this page updates by itself. In the demo you can play the owner:",
-        ) + `</p><div class="acts"><button type="button" id="demoApprove">${L("批准（扮老闆）", "Approve (as the owner)")}</button></div><p>` +
+          "真系統入面，老闆喺管理頁「批准」tab（或者鑰匙簿 Sheet）批准你同呢部裝置，呢頁會自己更新。",
+          "In the real app the owner approves you and this device on the admin page's Approve tab (or in the key book Sheet), and this page updates by itself.",
+        ) + `</p><p><a href="invites.html#people" target="_blank" rel="noopener">${L("喺新分頁開管理頁扮老闆 →", "Play the owner: open the admin page in a new tab →")}</a></p><div class="acts"><button type="button" id="demoApprove">${L("或者一撳批晒（扮老闆）", "Or approve it all here (as the owner)")}</button></div><p>` +
           L(
-            "真系統仲要用 Face ID／指紋登記呢部裝置，再等老闆批准裝置；示範版跳過咗呢步。",
-            "The real app also registers this device with Face ID / fingerprint (a passkey) for the owner to approve; the demo skips that step.",
+            "示範版冇 Face ID／指紋登記：申請嗰陣已經當呢個瀏覽器登記咗。",
+            "The demo skips the Face ID / fingerprint (passkey) step: applying counts as registering this browser.",
           ),
       )
     : tip(
@@ -312,7 +410,7 @@ function mount(html) {
     old.replaceWith(s);
   }
   document.getElementById("demoReset")?.addEventListener("click", () => {
-    if (!confirm(L("將示範邀請連結同申請還原做最初嘅樣？", "Reset the sample invite links and requests to how they started?"))) return;
+    if (!confirm(L("將示範邀請連結、用家同申請還原做最初嘅樣？", "Reset the sample invite links, people and requests to how they started?"))) return;
     reset();
     location.reload();
   });
@@ -324,11 +422,8 @@ function mount(html) {
   });
   document.getElementById("demoApprove")?.addEventListener("click", () => {
     const u = userOf(new URLSearchParams(location.search).get("key"));
-    for (const a of APP_IDS) {
-      if (!u.requested[a]) continue;
-      u.ok[a] = true;
-      u.level[a] = "write";
-    }
+    for (const a of APP_IDS) if (u.requested[a] && !u.level[a]) u.level[a] = "write";
+    for (const d of u.devices) d.ok = true;
     save();
     location.reload();
   });

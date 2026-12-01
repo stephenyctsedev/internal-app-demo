@@ -592,6 +592,29 @@ export const api = {
     return { ok: true as const, shelf_status: args.status, quantity: item.quantity };
   },
 
+  /** 「已補好 −1」(user, 2026-12-01): clears the refill mark AND takes one
+   *  unit out of stock (the unit moved onto the shelf), with an "out"
+   *  movement row — all in ONE batchUpdate so the two never half-apply. */
+  async refillTakeOne(args: { stockCode: string }) {
+    const ctx = await loadCtx({ movements: true });
+    const item = findByKey(ctx.items, args.stockCode);
+    const next = clean(item.quantity - 1);
+    if (next < 0) throw new Error(tr("存量唔可以少過 0", "Stock can't go below 0"));
+    const now = new Date().toISOString();
+    await batchUpdate(SPREADSHEET_ID, [
+      ...rowEdits(ctx.itemsSheetId, item.rowNumber, [
+        [COL.quantity, next],
+        [COL.updatedAt, now],
+        [COL.shelfStatus, SHELF_TO_SHEET.ok],
+      ]),
+      appendRows(ctx.movementsSheetId!, [
+        [ctx.maxMovementId + 1, now, item.stockCode, itemDisplayName(item), -1, "out", "補貨架"],
+      ]),
+      ...statusRequests(ctx, ctx.items.length),
+    ]);
+    return { ok: true as const, quantity: next };
+  },
+
   async addItem(args: {
     nameEn: string;
     nameZh: string;

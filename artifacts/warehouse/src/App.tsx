@@ -241,6 +241,18 @@ export function App() {
     onError: fail,
   });
 
+  // 已補好 −1 (user, 2026-12-01): clear the mark and take one unit out
+  // in a single write, with an "out" movement row.
+  const refillTakeOne = useMutation({
+    mutationFn: async (args: { stockCode: string }) => await api.refillTakeOne({ stockCode: args.stockCode }),
+    onSuccess: () => {
+      invalidate();
+      setNotice("");
+      setInfo(t("已補好，已清標記，存量 −1。", "Shelf refilled, mark cleared, stock −1."));
+    },
+    onError: fail,
+  });
+
   const items = itemsQuery.data?.items ?? [];
 
   const stats = useMemo(() => {
@@ -330,8 +342,12 @@ export function App() {
       key={item.stock_code || item.row_number}
       item={item}
       busy={quickAdjust.isPending && quickAdjust.variables?.stockCode === item.stock_code}
-      shelfBusy={shelfStatus.isPending && shelfStatus.variables?.stockCode === item.stock_code}
+      shelfBusy={
+        (shelfStatus.isPending && shelfStatus.variables?.stockCode === item.stock_code) ||
+        (refillTakeOne.isPending && refillTakeOne.variables?.stockCode === item.stock_code)
+      }
       onShelf={(status) => shelfStatus.mutate({ stockCode: item.stock_code, status })}
+      onRefillTakeOne={() => refillTakeOne.mutate({ stockCode: item.stock_code })}
       onQuick={(delta) => quickAdjust.mutate({ stockCode: item.stock_code, delta })}
       onBulk={(kind) => void openBulk(item, kind)}
       onEdit={() => void openEdit(item)}
@@ -843,6 +859,7 @@ function ItemCard({
   busy,
   shelfBusy,
   onShelf,
+  onRefillTakeOne,
   onQuick,
   onBulk,
   onEdit,
@@ -857,6 +874,7 @@ function ItemCard({
   busy: boolean;
   shelfBusy: boolean;
   onShelf: (status: ShelfStatus) => void;
+  onRefillTakeOne: () => void;
   onQuick: (delta: number) => void;
   onBulk: (kind: "in" | "out") => void;
   onEdit: () => void;
@@ -971,6 +989,7 @@ function ItemCard({
             {t("補貨架", "Refill shelf")}
           </button>
         ) : (
+          <>
           <button
             type="button"
             disabled={shelfBusy}
@@ -980,6 +999,16 @@ function ItemCard({
           >
             {t("已補好", "Refilled")}
           </button>
+          <button
+            type="button"
+            disabled={shelfBusy || busy || item.quantity <= 0}
+            onClick={onRefillTakeOne}
+            aria-label={t(`標記 ${displayName} 已補好，同時存量減 1（寫一行出貨記錄）`, `Mark ${displayName} as refilled and take 1 out of stock (records a stock-out)`)}
+            className="num rounded-md border border-[var(--good)] px-2 py-1 text-xs font-medium text-[var(--good)] disabled:opacity-35"
+          >
+            {t("已補好 −1", "Refilled −1")}
+          </button>
+          </>
         )}
 
         {item.notes && (

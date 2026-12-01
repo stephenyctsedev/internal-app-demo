@@ -819,6 +819,52 @@ export const api = {
     return { ok: true as const, updated: selected.length };
   },
 
+  /** Bulk 「已補好 −1」: for every selected item that is currently marked
+   *  補貨架 in the Sheet, clear the mark, take 1 out and append an "out"
+   *  movement — one batchUpdate. Selected items without the mark are left
+   *  alone (reported back as `skipped`). If any marked item has 0 in stock,
+   *  nothing in the batch is written. */
+  async bulkRefillTakeOne(args: { stockCodes: string[] }) {
+    const ctx = await loadCtx({ movements: true });
+    const selected = resolveSelected(ctx.items, [...new Set(args.stockCodes)]);
+    const marked = selected.filter((it) => it.shelfStatus === "need_refill");
+    if (marked.length === 0) {
+      throw new Error(
+        tr(
+          "揀咗嘅貨品冇一項有「補貨架」標記，冇嘢要扣 — 可能啱啱俾人清咗，請重新載入再睇",
+          "None of the selected items is marked for shelf refill, so nothing was taken out — someone may have just cleared them. Reload and check.",
+        ),
+      );
+    }
+    const empty = marked.filter((it) => it.quantity < 1);
+    if (empty.length > 0) {
+      const names = empty.map((it) => it.nameZh || it.nameEn).join(tr("、", ", "));
+      throw new Error(
+        tr(
+          `「${names}」存量唔夠 1 件，唔可以 −1 —成批冇改到，請先處理呢啲貨（例如淨係撳「已補好」）再試`,
+          `"${names}" has less than 1 in stock, so it can't go −1 — nothing in the batch was changed. Deal with these first (e.g. use plain "Refilled") and try again.`,
+        ),
+      );
+    }
+    const now = new Date().toISOString();
+    const requests: unknown[] = [];
+    const movementRows: Cell[][] = [];
+    marked.forEach((it, i) => {
+      requests.push(
+        ...rowEdits(ctx.itemsSheetId, it.rowNumber, [
+          [COL.quantity, clean(it.quantity - 1)],
+          [COL.updatedAt, now],
+          [COL.shelfStatus, SHELF_TO_SHEET.ok],
+        ]),
+      );
+      movementRows.push([ctx.maxMovementId + 1 + i, now, it.stockCode, itemDisplayName(it), -1, "out", "補貨架"]);
+    });
+    requests.push(appendRows(ctx.movementsSheetId!, movementRows));
+    requests.push(...statusRequests(ctx, ctx.items.length));
+    await batchUpdate(SPREADSHEET_ID, requests);
+    return { ok: true as const, updated: marked.length, skipped: selected.length - marked.length };
+  },
+
   /** Deletes the selected rows (bottom-up, in one batch). Past movements
    *  stay in the append-only 出入記錄 log. */
   async bulkDeleteItems(args: { stockCodes: string[] }) {

@@ -334,6 +334,17 @@ export function App() {
     onError: fail,
   });
 
+  const bulkRefillTakeOne = useMutation({
+    mutationFn: async () => await api.bulkRefillTakeOne({ stockCodes: [...selectedCodes] }),
+    onSuccess: (res) => {
+      setNotice("");
+      setInfo(bulkRefillTakeOneMsg(res));
+      exitSelectMode();
+      invalidate();
+    },
+    onError: fail,
+  });
+
   // The list is always flat — including the 全部 view (user, 2026-11-19:
   // 「全部嗰陣可以唔使咁樣摺疊埋，我通常只會用 filter 制直接分」). Splitting
   // by storage is what the filter chips are for; no collapsible groups.
@@ -740,7 +751,7 @@ export function App() {
             </button>
             <button
               type="button"
-              disabled={bulkShelf.isPending}
+              disabled={bulkShelf.isPending || bulkRefillTakeOne.isPending}
               onClick={() => bulkShelf.mutate("need_refill")}
               className="rounded-[var(--radius)] border border-[var(--accent)] px-3 py-2 text-sm font-medium text-[var(--accent)] disabled:opacity-50"
             >
@@ -748,11 +759,20 @@ export function App() {
             </button>
             <button
               type="button"
-              disabled={bulkShelf.isPending}
+              disabled={bulkShelf.isPending || bulkRefillTakeOne.isPending}
               onClick={() => bulkShelf.mutate("ok")}
               className="rounded-[var(--radius)] border border-[var(--good)] px-3 py-2 text-sm font-medium text-[var(--good)] disabled:opacity-50"
             >
               {t("標記已補好", "Mark refilled")}
+            </button>
+            <button
+              type="button"
+              disabled={bulkShelf.isPending || bulkRefillTakeOne.isPending}
+              onClick={() => bulkRefillTakeOne.mutate()}
+              aria-label={t("標記已補好，同時每項存量減 1（淨係有補貨架標記嘅貨）", "Mark refilled and take 1 from each (only items marked for refill)")}
+              className="rounded-[var(--radius)] border border-[var(--good)] px-3 py-2 text-sm font-medium text-[var(--good)] disabled:opacity-50"
+            >
+              {t("已補好 −1", "Refilled −1")}
             </button>
             <button
               type="button"
@@ -851,6 +871,19 @@ function Stat({ label, text, bordered }: { label: string; value?: number; text: 
       <p className="num text-2xl font-semibold">{text}</p>
       <p className="text-xs text-[var(--dim)]">{label}</p>
     </div>
+  );
+}
+
+/** Result line for bulk 已補好 −1 (sticky bar + bulk dialog). */
+function bulkRefillTakeOneMsg(res: { updated: number; skipped: number }): string {
+  const base = t(
+    `已補好 −1：${res.updated} 項貨品清咗補貨架標記，每項存量減 1。`,
+    `Refilled −1: cleared the refill mark on ${res.updated} item(s) and took 1 from each.`,
+  );
+  if (res.skipped === 0) return base;
+  return base + t(
+    `另外 ${res.skipped} 項本身冇補貨架標記，冇郁。`,
+    ` ${res.skipped} other selected item(s) weren't marked for refill and were left alone.`,
   );
 }
 
@@ -1152,7 +1185,13 @@ function BulkOpsDialog({
     onError: failLocal,
   });
 
-  const busy = update.isPending || adjust.isPending || remove.isPending;
+  const refillTakeOne = useMutation({
+    mutationFn: async () => await api.bulkRefillTakeOne({ stockCodes: codes }),
+    onSuccess: (res) => onDone(bulkRefillTakeOneMsg(res)),
+    onError: failLocal,
+  });
+
+  const busy = update.isPending || adjust.isPending || remove.isPending || refillTakeOne.isPending;
   const fieldCls = "mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5";
   const applyBtn =
     "shrink-0 rounded-[var(--radius)] bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-ink)] disabled:opacity-50";
@@ -1232,7 +1271,10 @@ function BulkOpsDialog({
         <section aria-label={t("批量改貨架狀態", "Bulk change shelf status")} className="rounded-[var(--radius)] border border-[var(--border)] p-3">
           <p className="text-sm font-semibold">{t("貨架狀態", "Shelf status")}</p>
           <p className="mt-0.5 text-xs text-[var(--dim)]">
-            {t("標記淨係轉換貨架狀態，唔會改數量；數量要另外喺下面入貨／出貨嗰度改。", "Marking only changes the shelf status, not the quantity; change quantities in stock in / out below.")}
+            {t(
+              "「標記補貨架」同「標記已補好」淨係轉換貨架狀態，唔會改數量。「已補好 −1」會清標記，同時每項存量減 1、寫出貨記錄（淨係郁有補貨架標記嘅貨）。",
+              "\"Mark refill shelf\" and \"Mark refilled\" only change the shelf status, not the quantity. \"Refilled −1\" clears the mark and also takes 1 from each item with a stock-out record (only items marked for refill).",
+            )}
           </p>
           <div className="mt-2 flex gap-2">
             <button
@@ -1260,6 +1302,14 @@ function BulkOpsDialog({
               className="flex-1 rounded-[var(--radius)] border border-[var(--good)] px-3 py-2 text-sm font-medium text-[var(--good)] disabled:opacity-50"
             >
               {t("標記已補好", "Mark refilled")}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => refillTakeOne.mutate()}
+              className="flex-1 rounded-[var(--radius)] border border-[var(--good)] px-3 py-2 text-sm font-medium text-[var(--good)] disabled:opacity-50"
+            >
+              {t("已補好 −1", "Refilled −1")}
             </button>
           </div>
         </section>

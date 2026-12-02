@@ -295,7 +295,10 @@ check("nothing approved yet: api → 401", r.status === 401);
 // owner sets 阿明 to 寫入 for 倉庫 — but the device is still pending
 setLevel(1, 1, "寫入");
 r = await get(`?app=stock&key=${mk}`, { cookie: ckA });
-check("person ok, device pending: app URL → key page", r.status === 200 && (await r.text()).includes("呢部裝置等緊批准"));
+text = await r.text();
+check("person ok, device pending: app URL → key page", r.status === 200 && text.includes("呢部裝置等緊批准"));
+check("key page: own home-screen icon + iPhone launch screens", text.includes('<link rel="apple-touch-icon" href="/icons/key-180.png" />') &&
+  text.includes('href="/icons/key.webmanifest"') && text.includes('content="我的鑰匙"') && (text.match(/apple-touch-startup-image/g) ?? []).length === 24);
 r = await sheetsReq({ "x-app-key": myKey, cookie: ckA }, { app: "stock", tool: "get_spreadsheet", input: { spreadsheetId: WH } });
 check("person ok, device pending: api → 401", r.status === 401);
 r = await accessReq({ action: "status", key: myKey }, { cookie: ckA });
@@ -362,6 +365,31 @@ await page.waitForSelector("text=永達 嘉美雞", { timeout: 10000 });
 check("stock list renders", (await page.innerText("body")).includes("春卷皮"));
 check("寫入: editing buttons shown, no 只可閱讀", (await page.locator("text=＋ 新增貨品").count()) === 1 && (await page.locator("text=只可閱讀").count()) === 0);
 await page.screenshot({ path: new URL("web_wh.png", import.meta.url).pathname });
+
+// Faster start: the page has a loading splash React replaces, and ZXing
+// (barcode library) is a separate file fetched only when scanning needs it.
+check("stock page: splash in HTML, ZXing not inlined", PAGES.stock.includes('<img src="/icons/stock.svg" alt="" width="96"') &&
+  /\/vendor\/zxing-[0-9a-f]{12}\.js/.test(PAGES.stock) && !PAGES.stock.includes("ZXingBrowser=") && PAGES.stock.length < 500_000, PAGES.stock.length);
+check("stock page: splash gone once the app renders", (await page.locator('img[src="/icons/stock.svg"][width="96"]').count()) === 0);
+check("ZXing not loaded before scanning", (await page.evaluate(() => typeof window.ZXingBrowser)) === "undefined");
+{
+  // A photo of a code (QR: the only kind ZXing can draw), decoded by the
+  // lazily fetched ZXing (headless Chromium has no BarcodeDetector).
+  const { MultiFormatWriter, BarcodeFormat } = require("@zxing/library");
+  const m = new MultiFormatWriter().encode("4891234567890", BarcodeFormat.QR_CODE, 240, 240, new Map());
+  let bars = "";
+  for (let y = 0; y < m.getHeight(); y++) for (let x = 0; x < m.getWidth(); x++) if (m.get(x, y)) bars += `<rect x="${x}" y="${y}" width="1" height="1"/>`;
+  const bp = await page.context().newPage();
+  await bp.setViewportSize({ width: m.getWidth(), height: m.getHeight() });
+  await bp.setContent(`<body style="margin:0;background:#fff"><svg width="${m.getWidth()}" height="${m.getHeight()}" shape-rendering="crispEdges" style="display:block">${bars}</svg></body>`);
+  const png = await bp.screenshot();
+  await bp.close();
+  await page.click('[aria-label="用相機掃描條碼搜尋"]');
+  await page.locator('[role=dialog] input[type=file]').setInputFiles({ name: "code.png", mimeType: "image/png", buffer: png });
+  await page.locator("[role=dialog]").waitFor({ state: "detached", timeout: 10000 });
+  const vals = await page.locator("input").evaluateAll((els) => els.map((e) => e.value));
+  check("scan from photo works via the lazily loaded ZXing", vals.includes("4891234567890") && (await page.evaluate(() => typeof window.ZXingBrowser)) === "object", JSON.stringify(vals));
+}
 
 // --- 閱讀 (read only) -------------------------------------------------------------------
 setLevel(1, 2, "閱讀");

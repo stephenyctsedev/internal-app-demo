@@ -4,15 +4,16 @@
 // fills the search box and the existing filter does the rest).
 //
 // Live scan: native BarcodeDetector when the browser has it, otherwise
-// ZXing (@zxing/browser, loaded lazily so it stays out of the main
-// bundle). Photo fallback: pick or take a photo and decode it from the
+// ZXing (@zxing/browser — in the web build fetched only when needed, see
+// zxing.ts). Photo fallback: pick or take a photo and decode it from the
 // still image. Camera permission denial is surfaced with instructions —
 // never a silent failure.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BrowserMultiFormatReader, type IScannerControls } from "@zxing/browser";
+import type { IScannerControls } from "@zxing/browser";
 import type { Exception, Result } from "@zxing/library";
 import { t as tr } from "../../shared/i18n";
+import { loadZxing } from "./zxing";
 
 type ScanError =
   | { kind: "denied" }
@@ -90,6 +91,8 @@ export function BarcodeScanner({
     const startZxing = async () => {
       const video = videoRef.current;
       if (!video) return;
+      const { BrowserMultiFormatReader } = await loadZxing();
+      if (cancelled) return;
       const reader = new BrowserMultiFormatReader();
       const controls = await reader.decodeFromConstraints(
         { video: { facingMode: "environment" }, audio: false },
@@ -202,6 +205,7 @@ export function BarcodeScanner({
           // Fall through to ZXing.
         }
       }
+      const { BrowserMultiFormatReader } = await loadZxing();
       const reader = new BrowserMultiFormatReader();
       const result = await reader.decodeFromImageElement(img);
       finish(result.getText());

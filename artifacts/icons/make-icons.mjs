@@ -1,13 +1,17 @@
-// Draws the web-app icons (two apps + the owner's 管理 page) and renders them to PNG.
-//   node artifacts/icons/make-icons.mjs   → public/icons/{stock,groupbuy,admin}{.svg,-180.png,-192.png,-512.png}
+// Draws the web-app icons (two apps, the owner's 管理 page and each person's
+// 我的鑰匙 page) and renders them to PNG, plus the iPhone launch screens.
+//   node artifacts/icons/make-icons.mjs   → public/icons/{stock,groupbuy,admin,key}{.svg,-180.png,-192.png,-512.png,.webmanifest}
+//                                           public/icons/splash/*.png (see api/_splash.js)
 // Square, full-bleed artwork (iOS / Android round the corners themselves);
 // the drawing stays inside the central 80% so "maskable" crops are safe.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { SPLASH_BG, SPLASH_SIZES, splashFile } from "../../api/_splash.js";
 
 const require = createRequire(import.meta.url);
 const OUT = new URL("../../public/icons/", import.meta.url).pathname;
-mkdirSync(OUT, { recursive: true });
+mkdirSync(`${OUT}splash/`, { recursive: true });
 
 export const ICONS = {
   // 倉庫存貨: orange (app accent #ea580c), a shelf rack holding boxes.
@@ -64,6 +68,26 @@ export const ICONS = {
 <path d="M370 116v60M340 146h60" stroke="#33407a" stroke-width="22" stroke-linecap="round"/>
 </svg>`,
   },
+  // 我的鑰匙 (a person's own key page): deep teal, a gold key with a white
+  // Face ID-style check badge — "my key, unlocked on this phone". Gold on
+  // teal so it never looks like the owner's indigo 邀請 icon.
+  key: {
+    name: "我的鑰匙",
+    short: "鑰匙",
+    color: "#0f5e5a",
+    svg: (rounded) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<rect width="512" height="512" ${rounded ? 'rx="112"' : ""} fill="#0f5e5a"/>
+<g fill="none" stroke="#f5b301" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="176" cy="196" r="66" stroke-width="44"/>
+  <path d="M226 246l148 148" stroke-width="44"/>
+  <path d="M318 338l40-40M362 382l34-34" stroke-width="36"/>
+</g>
+<circle cx="176" cy="196" r="20" fill="#f5b301"/>
+<circle cx="370" cy="150" r="80" fill="#0f5e5a"/>
+<circle cx="370" cy="150" r="64" fill="#fff"/>
+<path d="M340 152l20 20 40-42" fill="none" stroke="#0f5e5a" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`,
+  },
 };
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
@@ -99,7 +123,33 @@ if (process.argv[1] === new URL(import.meta.url).pathname) {
       );
       await page.locator("svg").screenshot({ path: `${OUT}${name}-${size}.png`, omitBackground: true });
     }
+    // Launch screens: the rounded icon (same size and spot as the page's
+    // own loading splash, see build.mjs) on the page background.
+    for (const theme of ["light", "dark"]) {
+      for (const s of SPLASH_SIZES) {
+        const [w, h, r] = s;
+        await page.setViewportSize({ width: w * r, height: h * r });
+        const icon = 96 * r;
+        await page.setContent(
+          `<style>html,body{margin:0;width:100%;height:100%;background:${SPLASH_BG[name][theme]}}
+body{display:grid;place-items:center}svg{display:block;width:${icon}px;height:${icon}px}</style>${svg(true)}`,
+        );
+        await page.screenshot({ path: `${OUT}splash/${splashFile(name, s, theme)}` });
+      }
+    }
   }
   await browser.close();
+  // Chromium's PNGs are big (~80 KB a launch screen); flat colours fit a
+  // 256-colour palette, ~13 KB. Needs Python + Pillow; skipped without.
+  try {
+    execFileSync("python3", ["-c", `
+import glob, sys
+from PIL import Image
+for f in glob.glob(sys.argv[1] + "*.png"):
+    Image.open(f).convert("RGB").quantize(256, Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(f, optimize=True)
+`, `${OUT}splash/`], { stdio: "inherit" });
+  } catch {
+    console.warn("splash PNGs left uncompressed (python3 + Pillow not found)");
+  }
   console.log("icons →", OUT);
 }

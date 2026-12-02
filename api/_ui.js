@@ -4,6 +4,7 @@
 // Plain HTML + a few lines of JS, no build.
 import { APPS } from "./_lib.js";
 import { LANG_STYLE, langScript, langToggle } from "./_i18n.js";
+import { splashLinks } from "./_splash.js";
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -119,6 +120,20 @@ function inAppScript(L) {
   return `{const b=document.getElementById("copyLink");if(b)b.addEventListener("click",async()=>{const u=location.href;
 try{await navigator.clipboard.writeText(u)}catch{const t=document.createElement("textarea");t.value=u;t.setAttribute("readonly","");document.body.append(t);t.select();t.setSelectionRange(0,u.length);try{document.execCommand("copy")}catch{}t.remove()}
 b.textContent=${json(L("複製咗 ✓", "Copied ✓"))};setTimeout(()=>b.textContent=${json(L("複製連結", "Copy link"))},2000)})}`;
+}
+
+/** Tab icon + "Add to Home Screen" icon for a page. No start_url in the
+ *  manifest, so a home-screen shortcut keeps the page's own URL (its ?key=
+ *  or ?admin=). */
+function iconHead(icon, homeTitle) {
+  return `<link rel="icon" type="image/svg+xml" href="/icons/${icon}.svg" />
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/${icon}-192.png" />
+<link rel="apple-touch-icon" href="/icons/${icon}-180.png" />
+<link rel="manifest" href="/icons/${icon}.webmanifest" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="${esc(homeTitle)}" />
+${splashLinks(icon)}`;
 }
 
 function shell(lang, title, body, script = "", head = "") {
@@ -264,7 +279,7 @@ allowCredentials:C.creds.map((id)=>({type:"public-key",id:dec(id)}))}});
 await send({action:"passkey-get",credential:{id:c.id,clientDataJSON:enc(c.response.clientDataJSON),authenticatorData:enc(c.response.authenticatorData),signature:enc(c.response.signature)}})});
 if(C.waiting)setInterval(async()=>{try{const r=await post({action:"status"});if(!r.ok)return;const j=await r.json();
 if(j.device!==C.device||Object.keys(C.state).some((a)=>j.apps[a]&&(j.apps[a].level??null)!==C.state[a]))location.reload()}catch{}},20000);`;
-  return shell(lang, L("我的鑰匙", "My key"), body, script);
+  return shell(lang, L("我的鑰匙", "My key"), body, script, iconHead("key", L("我的鑰匙", "My key")));
 }
 
 /** /?admin=… — the owner's page, two tabs:
@@ -460,12 +475,5 @@ const b=f.querySelector("button[type=submit]");b.disabled=true;
 try{const{invite}=await call({action:"admin-create",apps,note:f.elements.namedItem("note").value,uses:num("uses"),days:num("days")});
 f.elements.namedItem("note").value="";show(invite);await load()}catch(e){err.textContent=e.message}b.disabled=false});
 load();`;
-  // Home-screen icon: no start_url in the manifest, so the shortcut keeps
-  // this page's own URL (with ?admin=).
-  const head = `<link rel="icon" type="image/svg+xml" href="/icons/admin.svg" />
-<link rel="icon" type="image/png" sizes="192x192" href="/icons/admin-192.png" />
-<link rel="apple-touch-icon" href="/icons/admin-180.png" />
-<link rel="manifest" href="/icons/admin.webmanifest" />
-<meta name="apple-mobile-web-app-title" content="${L("邀請", "Invites")}" />`;
-  return shell(lang, L("管理", "Admin"), body, script, head);
+  return shell(lang, L("管理", "Admin"), body, script, iconHead("admin", L("邀請", "Invites")));
 }

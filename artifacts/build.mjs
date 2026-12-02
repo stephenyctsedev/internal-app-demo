@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
+import { splashLinks } from "../api/_splash.js";
 
 // Always run relative to this folder (the Vercel build calls it from the repo root).
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -13,7 +14,7 @@ process.chdir(HERE);
  *  web=true  → Vercel web app (Google Sheets via this site's /api/sheets)
  *  demo=true → portfolio demo (sample data in the browser, no Google Sheets);
  *              iconBase lets it use relative icon paths for static hosting */
-export async function buildPage(name, title, { web = false, demo = false, icon = "", iconBase = "/icons/" } = {}) {
+export async function buildPage(name, title, { web = false, demo = false, icon = "", iconBase = "/icons/", zxingUrl = "" } = {}) {
   mkdirSync(`dist`, { recursive: true });
   const out = await build({
     absWorkingDir: HERE,
@@ -24,7 +25,12 @@ export async function buildPage(name, title, { web = false, demo = false, icon =
     target: "es2020",
     jsx: "automatic",
     write: false,
-    define: { "process.env.NODE_ENV": '"production"', __WEB__: web ? "true" : "false", __DEMO__: demo ? "true" : "false" },
+    define: {
+      "process.env.NODE_ENV": '"production"',
+      __WEB__: web ? "true" : "false",
+      __DEMO__: demo ? "true" : "false",
+      __ZXING_URL__: JSON.stringify(zxingUrl),
+    },
     loader: { ".css": "empty" },
     logLevel: "warning",
   });
@@ -47,19 +53,29 @@ export async function buildPage(name, title, { web = false, demo = false, icon =
 <link rel="manifest" href="${iconBase}${icon}.webmanifest" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-title" content="${title}" />`
+<meta name="apple-mobile-web-app-title" content="${title}" />
+${splashLinks(icon)}`
       : ""
   }
 <title>${title}</title>
 <style>${css}</style>
 </head>
 <body>
-<div id="root"></div>
+<div id="root">${icon ? splash(icon) : ""}</div>
 <script>${js}</script>
 </body>
 </html>
 `;
 }
+
+/** Shown the moment the HTML arrives, while the (big) script below is still
+ *  downloading and starting up; React replaces it on its first render.
+ *  Same icon size and spot as the iPhone launch screen (api/_splash.js), so
+ *  launch screen → page → app has no jump. Plain inline styles: Tailwind
+ *  only emits classes the app itself uses. */
+const splash = (icon) =>
+  `<div style="position:fixed;inset:0;display:grid;place-items:center;background:var(--bg)" aria-hidden="true">` +
+  `<img src="/icons/${icon}.svg" alt="" width="96" height="96" style="display:block" /></div>`;
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [name, title] = process.argv.slice(2);

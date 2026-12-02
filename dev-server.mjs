@@ -13,9 +13,10 @@ export function startServer(port = Number(process.env.PORT) || 3000) {
     if (path === "/api/sheets") return sheetsHandler(req, res);
     if (path === "/api/access") return accessHandler(req, res);
     // Static files from public/ (Vercel serves these itself).
-    const m = path.match(/^\/(icons\/[\w-]+\.(png|svg|webmanifest)|robots\.txt)$/);
+    const m = path.match(/^\/(icons\/(?:splash\/)?[\w-]+\.(png|svg|webmanifest)|vendor\/[\w-]+\.(js)|robots\.txt)$/);
     if (m) {
-      const type = { png: "image/png", svg: "image/svg+xml", webmanifest: "application/manifest+json" }[m[2]] ?? "text/plain";
+      const ext = m[2] ?? m[3];
+      const type = { png: "image/png", svg: "image/svg+xml", webmanifest: "application/manifest+json", js: "text/javascript" }[ext] ?? "text/plain";
       return readFile(new URL(`public/${m[1]}`, import.meta.url)).then(
         (buf) => { res.setHeader("Content-Type", type); res.end(buf); },
         () => { res.statusCode = 404; res.end("Not found"); },

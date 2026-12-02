@@ -1,12 +1,35 @@
 // Vercel build: compiles both apps in web mode and writes them into
 // ../api/_pages.js, which the /api/app function serves only after the
 // ?key= check (so the pages are never public static files).
-import { writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 import { buildPage } from "./build.mjs";
 
+// The barcode library on its own (see warehouse/src/zxing.ts): a public
+// static file — it's only the open-source ZXing, nothing of ours — named by
+// its content hash so browsers can keep it (vercel.json: immutable).
+const VENDOR = fileURLToPath(new URL("../public/vendor/", import.meta.url));
+const zx = await build({
+  stdin: { contents: 'export * from "@zxing/browser";', resolveDir: process.cwd(), loader: "js" },
+  bundle: true,
+  minify: true,
+  format: "iife",
+  globalName: "ZXingBrowser",
+  target: "es2020",
+  write: false,
+  logLevel: "warning",
+});
+const zxText = zx.outputFiles[0].text;
+const zxName = `zxing-${createHash("sha256").update(zxText).digest("hex").slice(0, 12)}.js`;
+mkdirSync(VENDOR, { recursive: true });
+for (const f of readdirSync(VENDOR)) if (/^zxing-.*\.js$/.test(f) && f !== zxName) rmSync(VENDOR + f);
+writeFileSync(VENDOR + zxName, zxText);
+console.log("vendor/" + zxName, (zxText.length / 1024).toFixed(0) + " KB");
+
 const pages = {
-  stock: await buildPage("warehouse", "倉庫存貨", { web: true, icon: "stock" }),
+  stock: await buildPage("warehouse", "倉庫存貨", { web: true, icon: "stock", zxingUrl: "/vendor/" + zxName }),
   groupbuy: await buildPage("groupbuy", "團購記錄", { web: true, icon: "groupbuy" }),
 };
 writeFileSync(

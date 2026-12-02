@@ -469,7 +469,28 @@ export function App() {
                 {t("只可閱讀", "View only")}
               </span>
             )}
-            <LangToggle />
+            <span className="ml-auto inline-flex items-center gap-2">
+              {/* Reload sits by the language switch: with no auto refresh
+                  it's the way to get the latest Sheet (drops the caches). */}
+              <button
+                type="button"
+                onClick={() => {
+                  forgetCache();
+                  void queryClient.invalidateQueries();
+                }}
+                disabled={tabsQuery.isFetching || orderQuery.isFetching}
+                aria-label={t("重新載入", "Reload")}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold leading-none text-[var(--dim)] disabled:opacity-60"
+              >
+                <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
+                  className={tabsQuery.isFetching || orderQuery.isFetching ? "animate-spin" : ""}>
+                  <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
+                  <path d="M13.5 2.5v3h-3" />
+                </svg>
+                {t("重新載入", "Reload")}
+              </button>
+              <LangToggle />
+            </span>
           </div>
           {data && (
             <p className="mt-2 text-sm text-[var(--dim)]">
@@ -690,39 +711,6 @@ export function App() {
           </>
         )}
 
-        {/* Footer actions */}
-        <footer className="mt-2 flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-4">
-          <button
-            type="button"
-            onClick={() => {
-              forgetCache();
-              void queryClient.invalidateQueries();
-            }}
-            className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-medium"
-          >
-            {t("重新載入", "Reload")}
-          </button>
-          {(data?.sheet_url ?? tabsQuery.data?.sheet_url) && (
-            <a
-              href={data?.sheet_url ?? tabsQuery.data?.sheet_url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-8 items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-medium"
-            >
-              {t("開落貨單 Sheet", "Open the order Sheet")}
-            </a>
-          )}
-          {(data?.stock_sheet_url ?? tabsQuery.data?.stock_sheet_url) && (
-            <a
-              href={data?.stock_sheet_url ?? tabsQuery.data?.stock_sheet_url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-8 items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-medium"
-            >
-              {t("開倉存 Sheet", "Open the stock Sheet")}
-            </a>
-          )}
-        </footer>
       </main>
     </div>
   );

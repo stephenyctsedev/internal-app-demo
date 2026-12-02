@@ -491,6 +491,8 @@ check("orderslip list renders: joined name + packing, totals 4 樣 · 落貨 9 �
   body.includes("落貨總數") && body.includes("實收總數"), body.replace(/\s+/g, " ").slice(0, 400));
 check("orderslip: 倉存冇呢隻 / 送少咗 / 未到貨 chips shown", body.includes("倉存冇呢隻") && body.includes("送少咗") && body.includes("未到貨"));
 check("orderslip: handwritten no-code row shown as written", body.includes("肉卷盒9x9"));
+check("orderslip: 重新載入 in the header, no 開 Sheet buttons", (await page.locator("header button", { hasText: "重新載入" }).count()) === 1 &&
+  !body.includes("開落貨單 Sheet") && !body.includes("開倉存 Sheet") && (await page.locator("footer").count()) === 0);
 check("orderslip: 寫入 shows 編輯, no 只可閱讀", (await page.locator("button", { hasText: "編輯" }).count()) === 4 && (await page.locator("text=只可閱讀").count()) === 0);
 await page.screenshot({ path: new URL("web_os.png", import.meta.url).pathname });
 {
@@ -555,7 +557,7 @@ await page.screenshot({ path: new URL("web_os.png", import.meta.url).pathname })
   check("save with nothing changed → no write", osWrites.length === n1);
   // 重新載入 drops the caches: the stock Sheet is read again.
   const c1 = calls.length;
-  await page.click("footer >> text=重新載入");
+  await page.click("header >> button:has-text(\"重新載入\")");
   await page.waitForLoadState("networkidle");
   check("重新載入 re-reads the stock Sheet and the tab list", calls.slice(c1).some((c) => c.includes(WH)) &&
     calls.slice(c1).some((c) => c === `GET /v4/spreadsheets/${OS}`), JSON.stringify(calls.slice(c1)));

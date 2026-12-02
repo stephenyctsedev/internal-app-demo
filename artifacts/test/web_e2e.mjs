@@ -530,6 +530,11 @@ await page.screenshot({ path: new URL("web_os.png", import.meta.url).pathname })
   check("typed 備註 → H only, as text, formula gone", osWrites.length === n0 + 1 && rq.length === 1 && rq[0].updateCells.start.columnIndex === 7 &&
     rq[0].updateCells.rows[0].values[0].userEnteredValue?.stringValue === "單上寫 1cs" && win.__fx[H] === undefined &&
     win.__ss[OS].tabs[0].grid[2][7] === "單上寫 1cs", JSON.stringify(rq));
+  {
+    const li = page.locator("li", { has: page.locator("text=9999999") });
+    check("not-in-stock row shows BOTH the 倉存冇呢隻 chip and its typed note",
+      (await li.locator("text=單上寫 1cs").count()) === 1 && (await li.locator("text=倉存冇呢隻").count()) >= 1);
+  }
   await editRow3();
   check("…and the editor shows it next time", (await notesBox.inputValue()) === "單上寫 1cs");
   await notesBox.fill("");

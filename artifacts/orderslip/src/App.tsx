@@ -349,11 +349,13 @@ function ItemRow({ item, tab }: { item: OrderItem; tab: string }) {
 
       {(item.not_in_stock || item.notes) && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-          {item.not_in_stock ? (
+          {/* Both can apply: a not-in-stock row may carry a typed note too. */}
+          {item.not_in_stock && (
             <span className="inline-flex items-center rounded-md bg-[var(--alert)] px-2 py-1 font-medium text-white">
               {t("倉存冇呢隻", "Not in stock")}
             </span>
-          ) : (
+          )}
+          {item.notes && (
             <span className="inline-flex items-center rounded-md border border-[var(--border)] px-2 py-1 text-[var(--text)]">
               {item.notes}
             </span>

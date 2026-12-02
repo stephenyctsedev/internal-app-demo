@@ -14,10 +14,15 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type OrderData, type OrderItem } from "./api";
+import { api, forgetCache, type OrderData, type OrderItem } from "./api";
 import { LangToggle, t, useDocTitle, useLang } from "../../shared/i18n";
 import { readOnly } from "../../shared/access";
-import { AUTO_REFRESH_MS } from "../../shared/refresh";
+
+// No auto refresh: 落貨 changes every few days and every read counts
+// against the one service account's Google quota (60 reads / minute,
+// shared by every app). Data counts as fresh for STALE_MS — coming back
+// to the app after that re-reads once; 重新載入 always re-reads.
+const STALE_MS = 10 * 60_000;
 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 
@@ -393,7 +398,7 @@ export function App() {
   const tabsQuery = useQuery({
     queryKey: ["order-tabs"],
     queryFn: () => api.listOrderTabs(),
-    refetchInterval: AUTO_REFRESH_MS,
+    staleTime: STALE_MS,
   });
 
   const activeTab = selectedTab ?? tabsQuery.data?.default_tab ?? "";
@@ -402,7 +407,7 @@ export function App() {
     queryKey: ["order", activeTab],
     queryFn: () => api.getOrder({ tab: activeTab }),
     enabled: activeTab !== "",
-    refetchInterval: AUTO_REFRESH_MS,
+    staleTime: STALE_MS,
   });
 
   const pages = useMemo(() => {
@@ -632,6 +637,7 @@ export function App() {
             <button
               type="button"
               onClick={() => {
+                forgetCache();
                 void queryClient.invalidateQueries();
               }}
               className="mt-4 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white"
@@ -689,6 +695,7 @@ export function App() {
           <button
             type="button"
             onClick={() => {
+              forgetCache();
               void queryClient.invalidateQueries();
             }}
             className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-medium"

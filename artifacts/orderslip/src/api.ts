@@ -420,10 +420,68 @@ function parseOrder(
   return out;
 }
 
+// --- Read budget -------------------------------------------------------------
+// Every Google read counts against the ONE service account's quota (60
+// reads / minute, shared by all apps and the 鑰匙簿). 落貨 changes only
+// every few days, so: no auto refresh (see App.tsx), the stock join map
+// is kept for STOCK_CACHE_MS, and the tab title → sheetId map is kept
+// until a tab goes missing. 重新載入 calls forgetCache() first, so a
+// manual reload is always fully fresh.
+const STOCK_CACHE_MS = 10 * 60_000;
+let stockCache: { at: number; map: Map<string, StockInfo> } | null = null;
+let tabIdCache: Map<string, number> | null = null;
+
+export function forgetCache(): void {
+  stockCache = null;
+  tabIdCache = null;
+}
+
+async function stockMap(): Promise<Map<string, StockInfo>> {
+  if (stockCache && Date.now() - stockCache.at < STOCK_CACHE_MS) return stockCache.map;
+  const map = parseStock(await getValues(STOCK_SPREADSHEET_ID, a1(STOCK_TAB, `A1:H${STOCK_READ_LIMIT}`)));
+  stockCache = { at: Date.now(), map };
+  return map;
+}
+
+function rememberTabs(tabs: Tab[]): void {
+  tabIdCache = new Map(tabs.map((t) => [t.title, t.sheetId]));
+}
+
+/** The tab's sheetId (for writes): from the cache, else one tabs read. */
+async function sheetIdOf(tab: string): Promise<number | undefined> {
+  if (!tabIdCache?.has(tab)) rememberTabs(await getTabs(SPREADSHEET_ID));
+  return tabIdCache?.get(tab);
+}
+
+function noSuchTab(tab: string): Error {
+  return new Error(
+    tr(
+      `Sheet 入面冇「${tab}」呢個 tab — 可能已經俾人改咗名或者刪咗，請重新載入再試`,
+      `The Sheet has no tab "${tab}" — it may have been renamed or deleted. Please reload and try again.`,
+    ),
+  );
+}
+
+/** A read of one order tab: Google answers "Unable to parse range" when
+ *  the tab is gone — turned into the friendly 冇呢個 tab message (and the
+ *  tab cache dropped) instead of checking the tab list before each read. */
+async function readOrderTab(tab: string, range: string, render?: "FORMULA"): Promise<string[][]> {
+  try {
+    return await getValues(SPREADSHEET_ID, a1(tab, range), render);
+  } catch (e) {
+    if (e instanceof Error && /unable to parse range/i.test(e.message)) {
+      tabIdCache = null;
+      throw noSuchTab(tab);
+    }
+    throw e;
+  }
+}
+
 async function writeOrFail(requests: unknown[]): Promise<void> {
   try {
     await batchUpdate(SPREADSHEET_ID, requests);
   } catch (e) {
+    tabIdCache = null; // a stale sheetId (tab re-made) fails here
     throw new Error(
       e instanceof Error && e.message
         ? tr(`寫唔到去 Google Sheet：${e.message}`, `Couldn't write to the Google Sheet: ${e.message}`)
@@ -435,7 +493,9 @@ async function writeOrFail(requests: unknown[]): Promise<void> {
 export const api = {
   /** Order-day tabs, date tabs newest first, then any other tabs. */
   async listOrderTabs() {
-    const tabs = sortTabs(await getTabs(SPREADSHEET_ID));
+    const raw = await getTabs(SPREADSHEET_ID);
+    rememberTabs(raw);
+    const tabs = sortTabs(raw);
     const titles = tabs.map((t) => t.title);
     return {
       tabs: titles.map((t) => ({ title: t, is_date: DATE_TAB.test(t) })),
@@ -447,21 +507,12 @@ export const api = {
 
   /** One order-day tab, with each code joined live against the stock Sheet. */
   async getOrder(args: { tab: string }) {
-    const tabs = await getTabs(SPREADSHEET_ID);
-    if (!tabs.some((t) => t.title === args.tab)) {
-      throw new Error(
-        tr(
-          `Sheet 入面冇「${args.tab}」呢個 tab — 可能已經俾人改咗名或者刪咗，請重新載入再試`,
-          `The Sheet has no tab "${args.tab}" — it may have been renamed or deleted. Please reload and try again.`,
-        ),
-      );
-    }
-    const [values, noteFormulas, stockValues] = await Promise.all([
-      getValues(SPREADSHEET_ID, a1(args.tab, `A1:J${READ_LIMIT}`)),
-      getValues(SPREADSHEET_ID, a1(args.tab, `H1:H${READ_LIMIT}`), "FORMULA"),
-      getValues(STOCK_SPREADSHEET_ID, a1(STOCK_TAB, `A1:H${STOCK_READ_LIMIT}`)),
+    // 2 reads (3 when the stock map is older than STOCK_CACHE_MS).
+    const [values, noteFormulas, stock] = await Promise.all([
+      readOrderTab(args.tab, `A1:J${READ_LIMIT}`),
+      readOrderTab(args.tab, `H1:H${READ_LIMIT}`, "FORMULA"),
+      stockMap(),
     ]);
-    const stock = parseStock(stockValues);
     const items = parseOrder(values, args.tab, stock, noteFormulas);
     const notInStock = items.filter((it) => it.not_in_stock).length;
     return {
@@ -515,21 +566,14 @@ export const api = {
     received_qty: string;
     delivery_no: string;
   }) {
-    const tabs = await getTabs(SPREADSHEET_ID);
-    const found = tabs.find((t) => t.title === args.tab);
-    if (!found) {
-      throw new Error(
-        tr(
-          `Sheet 入面冇「${args.tab}」呢個 tab — 可能已經俾人改咗名或者刪咗，請重新載入再試`,
-          `The Sheet has no tab "${args.tab}" — it may have been renamed or deleted. Please reload and try again.`,
-        ),
-      );
-    }
+    const sheetId = await sheetIdOf(args.tab);
+    if (sheetId === undefined) throw noSuchTab(args.tab);
+    const found = { sheetId };
     const r = args.row_number;
     const rowRange = `A${r}:J${r}`;
     const [current, currentFormulas] = await Promise.all([
-      getValues(SPREADSHEET_ID, a1(args.tab, rowRange)),
-      getValues(SPREADSHEET_ID, a1(args.tab, rowRange), "FORMULA"),
+      readOrderTab(args.tab, rowRange),
+      readOrderTab(args.tab, rowRange, "FORMULA"),
     ]);
     const row = current[0] ?? [];
     const liveCode = cellAt(row, ORDER_COL.stockCode);

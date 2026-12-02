@@ -497,8 +497,14 @@ await page.screenshot({ path: new URL("web_os.png", import.meta.url).pathname })
   // Edit the first row (1212965, Sheet row 2): record 實收 2, keep the rest.
   await page.locator("button", { hasText: "編輯" }).first().click();
   await page.fill("#row2-received", "2");
+  const c0 = calls.length;
   await page.click("text=儲存");
   await page.locator("#row2-received").waitFor({ state: "detached", timeout: 5000 });
+  await page.waitForLoadState("networkidle");
+  const during = calls.slice(c0);
+  const osReads = during.filter((c) => c.startsWith("GET") && c.includes(OS));
+  check("save + list reload: stock join cached (no stock read), no tab-list read, 6 落貨 reads (2 check + 2 verify + 2 list)",
+    !during.some((c) => c.includes(WH)) && !osReads.some((c) => !c.includes("/values/")) && osReads.length === 6, JSON.stringify(during));
   const g = win.__ss[OS].tabs[0].grid[1];
   check("orderslip edit writes I only: 實收 2, F/H/J untouched", g[8] === "2" && g[5] === "2" && g[7] === "" && g[9] === "", JSON.stringify(g));
   const rq = osWrites.at(-1)?.requests ?? [];
@@ -547,6 +553,12 @@ await page.screenshot({ path: new URL("web_os.png", import.meta.url).pathname })
   const n1 = osWrites.length;
   await save();
   check("save with nothing changed → no write", osWrites.length === n1);
+  // 重新載入 drops the caches: the stock Sheet is read again.
+  const c1 = calls.length;
+  await page.click("footer >> text=重新載入");
+  await page.waitForLoadState("networkidle");
+  check("重新載入 re-reads the stock Sheet and the tab list", calls.slice(c1).some((c) => c.includes(WH)) &&
+    calls.slice(c1).some((c) => c === `GET /v4/spreadsheets/${OS}`), JSON.stringify(calls.slice(c1)));
 }
 {
   // The handwritten no-code row (Sheet row 5) is deleted in the Sheet

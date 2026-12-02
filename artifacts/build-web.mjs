@@ -31,6 +31,7 @@ console.log("vendor/" + zxName, (zxText.length / 1024).toFixed(0) + " KB");
 const pages = {
   stock: await buildPage("warehouse", "倉庫存貨", { web: true, icon: "stock", zxingUrl: "/vendor/" + zxName }),
   groupbuy: await buildPage("groupbuy", "團購記錄", { web: true, icon: "groupbuy" }),
+  orderslip: await buildPage("orderslip", "落貨記錄", { web: true, icon: "orderslip" }),
 };
 writeFileSync(
   fileURLToPath(new URL("../api/_pages.js", import.meta.url)),

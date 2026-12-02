@@ -11,7 +11,7 @@ const esc = (s) =>
 
 const STYLE = `
 :root{color-scheme:light dark;--bg:#f6f6f3;--card:#fff;--ink:#1d1d1b;--mute:#6b6b66;--line:#e2e2dc;
---stock:#ea580c;--groupbuy:#177245;--ok:#177245;--ok-bg:#e7f4ec;--wait:#9a6700;--wait-bg:#fdf3d8;--err:#b42318}
+--stock:#ea580c;--groupbuy:#177245;--orderslip:#2563eb;--ok:#177245;--ok-bg:#e7f4ec;--wait:#9a6700;--wait-bg:#fdf3d8;--err:#b42318}
 @media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1e1c;--ink:#ecece8;--mute:#a2a29c;--line:#34342f;
 --ok:#5fc48a;--ok-bg:#16301f;--wait:#e3b341;--wait-bg:#33290f;--err:#f97066}}
 *{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink)}
@@ -23,7 +23,7 @@ h1{font-size:22px;margin:0 0 4px}p{margin:0 0 12px}.mute{color:var(--mute);font-
 .pill{display:inline-block;font-size:13px;padding:2px 8px;border-radius:99px}
 .pill.ok{color:var(--ok);background:var(--ok-bg)}.pill.wait{color:var(--wait);background:var(--wait-bg)}.pill.no{color:var(--mute);border:1px solid var(--line)}
 a.btn,button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:10px 16px;cursor:pointer;text-decoration:none;color:var(--bg);background:var(--ink);white-space:nowrap}
-a.btn.stock{color:#fff;background:var(--stock)}a.btn.groupbuy{color:#fff;background:var(--groupbuy)}
+a.btn.stock{color:#fff;background:var(--stock)}a.btn.groupbuy{color:#fff;background:var(--groupbuy)}a.btn.orderslip{color:#fff;background:var(--orderslip)}
 button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
 button:disabled{opacity:.5;cursor:default}
 label{display:block}input[type=text]{width:100%;font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);margin:6px 0 14px}
@@ -269,7 +269,7 @@ err.textContent="";document.querySelectorAll(".dev button").forEach((x)=>x.disab
 try{await run();await settle()}catch(e){say(e,id==="enroll")}
 document.querySelectorAll(".dev button").forEach((x)=>x.disabled=false)})}
 wire("enroll",async()=>{const c=await navigator.credentials.create({publicKey:{
-challenge:dec(C.create),rp:{id:C.rpId,name:"Demo Co. 倉庫／團購"},user:{id:dec(C.userId),name:C.name,displayName:C.name},
+challenge:dec(C.create),rp:{id:C.rpId,name:"Demo Co. 倉庫／團購／落貨"},user:{id:dec(C.userId),name:C.name,displayName:C.name},
 pubKeyCredParams:[{type:"public-key",alg:-7},{type:"public-key",alg:-257}],
 authenticatorSelection:{residentKey:"preferred",userVerification:"required"},attestation:"none",timeout:120000,
 excludeCredentials:C.creds.map((id)=>({type:"public-key",id:dec(id)}))}});
@@ -308,7 +308,7 @@ export function adminPage(lang = "zh") {
 <p class="mute">${L("揀佢可以申請邊個 app，整一條新連結 WhatsApp 畀佢。佢申請咗之後，喺「批准」tab 批准佢。", "Pick which apps they can ask for, make a new link and send it to them. After they apply, approve them in the Approve tab.")}</p>
 <form id="f" class="box" novalidate>
 <b>${L("可以申請", "Can ask for")}</b>
-${appRow("stock", true)}${appRow("groupbuy", false)}
+${appRow("stock", true)}${appRow("groupbuy", false)}${appRow("orderslip", false)}
 <label style="margin-top:10px">${L("畀邊個（可以唔填，只係俾你記）", "Who it's for (optional, just for you)")}<input type="text" name="note" maxlength="40" autocomplete="off" /></label>
 <div class="two">
 <label>${L("可以用幾多次", "Number of uses")}<select name="uses"><option value="1" selected>${L("1 次", "Once")}</option><option value="5">${L("5 次", "5 times")}</option><option value="20">${L("20 次", "20 times")}</option><option value="">${L("唔限", "No limit")}</option></select></label>

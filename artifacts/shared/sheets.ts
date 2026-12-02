@@ -196,8 +196,17 @@ export function a1(tab: string, range: string): string {
   return `'${tab.replace(/'/g, "''")}'!${range}`;
 }
 
-export async function getValues(spreadsheetId: string, range: string): Promise<string[][]> {
-  const p = await call("get_values", { spreadsheetId, range });
+/** Reads values; with valueRenderOption="FORMULA" a formula cell comes back
+ *  as its formula text instead of its computed value — orderslip reads the
+ *  備註 column this way, so the automatic 倉存冇呢隻 marker is never
+ *  mistaken for editable text. The web server passes it through as-is;
+ *  other callers ignore it. */
+export async function getValues(
+  spreadsheetId: string,
+  range: string,
+  valueRenderOption?: "FORMULA" | "FORMATTED_VALUE" | "UNFORMATTED_VALUE",
+): Promise<string[][]> {
+  const p = await call("get_values", valueRenderOption ? { spreadsheetId, range, valueRenderOption } : { spreadsheetId, range });
   const values = p?.values;
   if (!Array.isArray(values)) return [];
   return values.map((row: unknown) =>

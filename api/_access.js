@@ -2,18 +2,20 @@
 //
 // Sheet = env ACCESS_SHEET_ID, shared only with the owner + the service
 // account. Four tabs (created on first use if missing):
-//   鑰匙  A 名 · B 倉庫 ▾ · C 團購 ▾ · D 申請 · E 申請時間 · F Key 指紋
-//         (B / C: blank = no access · 閱讀 = read only · 寫入 = read + write)
+//   鑰匙  A 名 · B 倉庫 ▾ · C 團購 ▾ · D 申請 · E 申請時間 · F Key 指紋 · G 落貨 ▾
+//         (B / C / G: blank = no access · 閱讀 = read only · 寫入 = read + write)
 //   裝置  A 名 · B 批准 ☐ · C 裝置 · D 登記時間 · E Key 指紋 · F Passkey ID · G 算法 · H 公鑰
 //   邀請  one row per invite link, made on the 管理 page (/?admin=…):
 //         A 邀請碼 · B 倉庫 ☐ · C 團購 ☐ · D 畀邊個 · E 建立時間 · F 到期
-//         · G 可用次數 (blank = no limit) · H 已用. Delete the row = link dead.
+//         · G 可用次數 (blank = no limit) · H 已用 · I 落貨 ☐. Delete the row = link dead.
+//   The 落貨 column was added at the END of each tab (G / I) so no
+//   existing column ever moved; old rows read blank there = no access.
 //   設定  A label · B value, found by the label in column A:
 //         管理碼 → the 管理 page's code (blank = page closed). Sheets from
 //         before the 管理 page also have 倉庫邀請碼 / 團購邀請碼 /
 //         倉庫＋團購邀請碼 rows: those old fixed codes still work until blanked.
 // The owner decides the apps: the invite link a person got sets what they
-// ask for (they can't pick). Picking 閱讀 / 寫入 in B / C approves that
+// ask for (they can't pick). Picking 閱讀 / 寫入 in B / C / G approves that
 // person for that app — the owner may approve an app they never asked for;
 // blanking it revokes; deleting the row removes the key entirely. 閱讀 is
 // enforced by the server (api/sheets.js refuses every write), not just by
@@ -34,7 +36,7 @@ export const KEYS_TAB = "鑰匙";
 export const SETTINGS_TAB = "設定";
 export const DEVICES_TAB = "裝置";
 export const INVITES_TAB = "邀請";
-const INVITE_HEADER = ["邀請碼", APPS.stock.label, APPS.groupbuy.label, "畀邊個", "建立時間", "到期", "可用次數", "已用"];
+const INVITE_HEADER = ["邀請碼", APPS.stock.label, APPS.groupbuy.label, "畀邊個", "建立時間", "到期", "可用次數", "已用", APPS.orderslip.label];
 const MAX_INVITES = 300;
 export const ADMIN_LABEL = "管理碼";
 const DEVICE_HEADER = ["名", "批准", "裝置", "登記時間", "Key 指紋", "Passkey ID", "算法", "公鑰"];
@@ -48,8 +50,10 @@ export const LEGACY_INVITES = [
   { label: `${APPS.groupbuy.label}邀請碼`, apps: ["groupbuy"] },
   { label: `${APPS.stock.label}＋${APPS.groupbuy.label}邀請碼`, apps: ["stock", "groupbuy"] },
 ];
-const HEADER = ["名", APPS.stock.label, APPS.groupbuy.label, "申請", "申請時間", "Key 指紋"];
-const COL = { stock: 1, groupbuy: 2, requested: 3 }; // 0-based column of each field
+const HEADER = ["名", APPS.stock.label, APPS.groupbuy.label, "申請", "申請時間", "Key 指紋", APPS.orderslip.label];
+const COL = { stock: 1, groupbuy: 2, requested: 3, orderslip: 6 }; // 0-based column of each field
+/** 0-based columns of the 邀請 tab's app checkboxes (落貨 sits at the end, col I). */
+const INVITE_COL = { stock: 1, groupbuy: 2, orderslip: 8 };
 const MAX_ROWS = 2000;
 const MAX_PENDING = 20; // rows with no app ticked: past this, registration pauses
 const CACHE_MS = 30_000;
@@ -60,9 +64,9 @@ export const accessSheetId = () => process.env.ACCESS_SHEET_ID || "";
 export const fingerprint = (key) => createHash("sha256").update(String(key)).digest("hex");
 const ticked = (v) => v === true || String(v ?? "").trim().toUpperCase() === "TRUE";
 
-/** The two choices in 鑰匙!B:C. */
+/** The choices in 鑰匙!B / C / G. */
 export const LEVELS = { read: "閱讀", write: "寫入" };
-/** A 鑰匙!B / C cell → "write" | "read" | null. A ticked checkbox (sheets
+/** A 鑰匙!B / C / G cell → "write" | "read" | null. A ticked checkbox (sheets
  *  from before 閱讀／寫入) counts as 寫入, so nobody loses access. */
 export function levelOf(v) {
   if (ticked(v)) return "write";
@@ -101,7 +105,7 @@ function sheetTime(v) {
 
 let cache = null; // { at, data }
 
-function parse(rows, deviceRows, settingRows, inviteRows) {
+function parse(rows, deviceRows, settingRows, inviteRows, keyHeader = [], inviteHeader = []) {
   const users = [];
   rows.forEach((r, i) => {
     const hash = String(r[5] ?? "").trim().toLowerCase();
@@ -112,9 +116,9 @@ function parse(rows, deviceRows, settingRows, inviteRows) {
       name: String(r[0] ?? "").trim(),
       hash,
       asked: sheetTime(r[4]),
-      level: { stock: levelOf(r[COL.stock]), groupbuy: levelOf(r[COL.groupbuy]) },
-      ok: { stock: !!levelOf(r[COL.stock]), groupbuy: !!levelOf(r[COL.groupbuy]) },
-      requested: { stock: req.includes(APPS.stock.label), groupbuy: req.includes(APPS.groupbuy.label) },
+      level: { stock: levelOf(r[COL.stock]), groupbuy: levelOf(r[COL.groupbuy]), orderslip: levelOf(r[COL.orderslip]) },
+      ok: { stock: !!levelOf(r[COL.stock]), groupbuy: !!levelOf(r[COL.groupbuy]), orderslip: !!levelOf(r[COL.orderslip]) },
+      requested: { stock: req.includes(APPS.stock.label), groupbuy: req.includes(APPS.groupbuy.label), orderslip: req.includes(APPS.orderslip.label) },
     });
   });
   const devices = [];
@@ -143,7 +147,7 @@ function parse(rows, deviceRows, settingRows, inviteRows) {
   const invites = [];
   inviteRows.forEach((r, i) => {
     const code = String(r[0] ?? "").trim();
-    const apps = ["stock", "groupbuy"].filter((a) => ticked(r[COL[a]]));
+    const apps = ["stock", "groupbuy", "orderslip"].filter((a) => ticked(r[INVITE_COL[a]]));
     if (!code || !apps.length) return;
     const max = Number(String(r[6] ?? "").trim() || NaN);
     invites.push({
@@ -162,27 +166,29 @@ function parse(rows, deviceRows, settingRows, inviteRows) {
   // Old ☐ cells still to turn into the 閱讀／寫入 dropdown (upgradeLevels).
   const checkboxes = [];
   rows.forEach((r, i) => {
-    for (const app of ["stock", "groupbuy"]) {
+    for (const app of Object.keys(APPS)) {
       if (isCheckbox(r[COL[app]])) checkboxes.push({ row: i + 2, col: COL[app], write: ticked(r[COL[app]]) });
     }
   });
-  return { users, devices, invites, legacy, adminCode, checkboxes };
+  return { users, devices, invites, legacy, adminCode, checkboxes, keyHeader, inviteHeader };
 }
 
 /** All four tabs in ONE values:batchGet — Google counts each request
  *  against the service account's read quota (60 / minute, shared with
  *  both apps), so one read here instead of four. */
 async function readRaw(id) {
+  // 鑰匙 / 邀請 are read from row 1 so the 落貨 header (added at the
+  // end, see ensureOrderSlipHeaders) can be checked as well.
   const ranges = [
-    `${quoted(KEYS_TAB)}!A2:F${MAX_ROWS}`,
+    `${quoted(KEYS_TAB)}!A1:G${MAX_ROWS}`,
     `${quoted(DEVICES_TAB)}!A2:H${MAX_DEVICES}`,
     `${quoted(SETTINGS_TAB)}!A1:B30`,
-    `${quoted(INVITES_TAB)}!A2:H${MAX_INVITES + 1}`,
+    `${quoted(INVITES_TAB)}!A1:I${MAX_INVITES + 1}`,
   ];
   const q = new URLSearchParams([...ranges.map((r) => ["ranges", r]), ["valueRenderOption", "UNFORMATTED_VALUE"]]);
   const r = await sheetsApi("GET", `${encodeURIComponent(id)}/values:batchGet?${q}`);
   const [keys, devices, settings, invites] = ranges.map((_, i) => r.valueRanges?.[i]?.values ?? []);
-  return parse(keys, devices, settings, invites);
+  return parse(keys.slice(1), devices, settings, invites.slice(1), keys[0] ?? [], invites[0] ?? []);
 }
 
 /** The whole 鑰匙簿, cached for 30 s (`fresh`: 1.5 s, so a check and the
@@ -202,9 +208,31 @@ export async function loadAccess({ fresh = false } = {}) {
     data = await readRaw(id);
   }
   if (data.checkboxes.length) await upgradeLevels(id, data.checkboxes);
+  await ensureOrderSlipHeaders(id, data);
   if (data.adminCode === null) data.adminCode = await addAdminCode(id);
   cache = { at: Date.now(), data };
   return data;
+}
+
+/** One-off for 鑰匙簿 made before 落貨記錄: the 鑰匙 G / 邀請 I header
+ *  cells are empty, so fill just those two cells (never touches any
+ *  other header or row). Best effort, like upgradeLevels: until it
+ *  works the apps still read and write fine — only the header label
+ *  is missing. */
+async function ensureOrderSlipHeaders(id, data) {
+  try {
+    const tabs = await tabIds(id);
+    const requests = [];
+    if (String(data.keyHeader?.[COL.orderslip] ?? "").trim() !== APPS.orderslip.label && tabs[KEYS_TAB] !== undefined) {
+      requests.push({ updateCells: { start: { sheetId: tabs[KEYS_TAB], rowIndex: 0, columnIndex: COL.orderslip }, rows: [{ values: [str(APPS.orderslip.label)] }], fields: "userEnteredValue" } });
+    }
+    if (String(data.inviteHeader?.[INVITE_COL.orderslip] ?? "").trim() !== APPS.orderslip.label && tabs[INVITES_TAB] !== undefined) {
+      requests.push({ updateCells: { start: { sheetId: tabs[INVITES_TAB], rowIndex: 0, columnIndex: INVITE_COL.orderslip }, rows: [{ values: [str(APPS.orderslip.label)] }], fields: "userEnteredValue" } });
+    }
+    if (requests.length) await batch(id, requests);
+  } catch (e) {
+    console.error("鑰匙簿: adding 落貨 header failed", e);
+  }
 }
 
 /** One-off: the 倉庫 / 團購 cells of rows written before 閱讀／寫入 are
@@ -353,7 +381,7 @@ const checkbox = (v) => ({
   dataValidation: { condition: { type: "BOOLEAN" }, strict: true },
   userEnteredFormat: { horizontalAlignment: "CENTER" },
 });
-/** A 鑰匙!B / C cell: dropdown of 閱讀 / 寫入 (blank = no access). */
+/** A 鑰匙!B / C / G cell: dropdown of 閱讀 / 寫入 (blank = no access). */
 const level = (v) => ({
   userEnteredValue: { stringValue: v ? LEVELS[v] : "" },
   dataValidation: {
@@ -450,7 +478,7 @@ export async function register(invite, rawName) {
   const name = String(rawName ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 30);
   if (!name) throw new HttpError(400, "bad_input", "請填你個名。");
   const want = Object.fromEntries(Object.keys(APPS).map((a) => [a, apps.includes(a)]));
-  const pending = data.users.filter((u) => !u.ok.stock && !u.ok.groupbuy).length;
+  const pending = data.users.filter((u) => !u.ok.stock && !u.ok.groupbuy && !u.ok.orderslip).length;
   if (pending >= MAX_PENDING) throw new HttpError(429, "too_many", "而家等緊批准嘅申請太多，請直接搵管理員。");
   if (data.users.length + 1 >= MAX_ROWS) throw new HttpError(429, "too_many", "鑰匙簿滿咗，請搵管理員。");
 
@@ -460,7 +488,8 @@ export async function register(invite, rawName) {
     {
       appendCells: {
         sheetId: tabs[KEYS_TAB],
-        rows: [{ values: [str(name), level(null), level(null), str(appsText(want)), str(winnipegNow()), str(fingerprint(key))] }],
+        // 7th value is the 落貨 column (G): blank = no access yet.
+        rows: [{ values: [str(name), level(null), level(null), str(appsText(want)), str(winnipegNow()), str(fingerprint(key)), level(null)] }],
         fields: "userEnteredValue,dataValidation,userEnteredFormat.horizontalAlignment",
       },
     },
@@ -486,7 +515,7 @@ export async function register(invite, rawName) {
     `時間（Winnipeg）：${winnipegNow()}`,
     "",
     `佢仲未登記裝置；佢喺部機撳「登記呢部裝置」之後你會再收到一封 email。`,
-    `批准：開管理頁「批准」tab，佢嗰格「${APPS.stock.label}」／「${APPS.groupbuy.label}」揀「${LEVELS.read}」（只可以睇）或者「${LEVELS.write}」（可以改），裝置登記咗之後再撳「批准」。`,
+    `批准：開管理頁「批准」tab，佢嗰格「${Object.values(APPS).map((a) => a.label).join("」／「")}」揀「${LEVELS.read}」（只可以睇）或者「${LEVELS.write}」（可以改），裝置登記咗之後再撳「批准」。`,
     `（或者喺鑰匙簿：「鑰匙」tab 佢嗰行揀「${LEVELS.read}」／「${LEVELS.write}」，「裝置」tab 剔「批准」。）`,
     `如果你唔認識呢個人（例如條連結畀咗人），可以刪咗「鑰匙」嗰行。`,
   ]);
@@ -509,7 +538,7 @@ export async function listInvites() {
   };
 }
 
-/** New invite link row. apps ⊆ stock/groupbuy (≥ 1); days / uses: a
+/** New invite link row. apps ⊆ stock/groupbuy/orderslip (≥ 1); days / uses: a
  *  positive whole number, or null for no limit. */
 export async function createInvite({ apps, note, days, uses }) {
   const id = accessSheetId();
@@ -532,7 +561,9 @@ export async function createInvite({ apps, note, days, uses }) {
     {
       appendCells: {
         sheetId,
-        rows: [{ values: [str(code), checkbox(flags.stock), checkbox(flags.groupbuy), str(text), str(created), str(expires), num(u), num(0)] }],
+        // 9th value is the 落貨 checkbox (I): the first eight columns
+        // keep their old order, so old rows still read right.
+        rows: [{ values: [str(code), checkbox(flags.stock), checkbox(flags.groupbuy), str(text), str(created), str(expires), num(u), num(0), checkbox(flags.orderslip)] }],
         fields: "userEnteredValue,dataValidation,userEnteredFormat.horizontalAlignment",
       },
     },
@@ -615,7 +646,7 @@ const deviceOf = (data, id) => (typeof id === "string" && id ? data.devices.find
 const goneUser = () => new HttpError(404, "gone", "搵唔到呢個人，可能已經喺鑰匙簿刪咗。");
 const goneDevice = () => new HttpError(404, "gone", "搵唔到呢部裝置，可能已經喺鑰匙簿刪咗。");
 
-/** 鑰匙!B / C for one person: "read" | "write" | null (no access). */
+/** 鑰匙!B / C / G for one person: "read" | "write" | null (no access). */
 export async function setLevel(userId, app, want) {
   if (!Object.hasOwn(APPS, app) || !(want === null || want === "read" || want === "write")) {
     throw new HttpError(400, "bad_input", "揀唔啱。");
@@ -716,7 +747,7 @@ export async function addDevice(user, reg, label) {
     },
   ]);
   forgetCache();
-  const isNew = mine.length === 0 && !user.ok.stock && !user.ok.groupbuy;
+  const isNew = mine.length === 0 && !user.ok.stock && !user.ok.groupbuy && !user.ok.orderslip;
   const wants = appsText(user.requested) || "（未有）";
   await notifyOwner(
     `${clean(user.name)} 新裝置：${clean(label)}`,
@@ -726,7 +757,7 @@ export async function addDevice(user, reg, label) {
       `時間（Winnipeg）：${winnipegNow()}`,
       "",
       isNew
-        ? `批准：開管理頁「批准」tab，「${APPS.stock.label}」／「${APPS.groupbuy.label}」揀「${LEVELS.read}」或者「${LEVELS.write}」，再撳呢部裝置嘅「批准」。（或者喺鑰匙簿「鑰匙」tab 揀，「裝置」tab 剔「批准」。）`
+        ? `批准：開管理頁「批准」tab，「${Object.values(APPS).map((a) => a.label).join("」／「")}」揀「${LEVELS.read}」或者「${LEVELS.write}」，再撳呢部裝置嘅「批准」。（或者喺鑰匙簿「鑰匙」tab 揀，「裝置」tab 剔「批准」。）`
         : `批准呢部裝置：開管理頁「批准」tab 撳「批准」，或者喺鑰匙簿「裝置」tab 剔「批准」。`,
       `如果唔係佢本人（例如條連結畀咗人），唔好批准，喺管理頁撳「刪除」（或者刪咗「裝置」嗰行）。`,
     ],

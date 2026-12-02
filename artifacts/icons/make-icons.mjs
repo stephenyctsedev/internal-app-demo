@@ -1,6 +1,6 @@
-// Draws the web-app icons (two apps, the owner's 管理 page and each person's
+// Draws the web-app icons (three apps, the owner's 管理 page and each person's
 // 我的鑰匙 page) and renders them to PNG, plus the iPhone launch screens.
-//   node artifacts/icons/make-icons.mjs   → public/icons/{stock,groupbuy,admin,key}{.svg,-180.png,-192.png,-512.png,.webmanifest}
+//   node artifacts/icons/make-icons.mjs   → public/icons/{stock,groupbuy,orderslip,admin,key}{.svg,-180.png,-192.png,-512.png,.webmanifest}
 //                                           public/icons/splash/*.png (see api/_splash.js)
 // Square, full-bleed artwork (iOS / Android round the corners themselves);
 // the drawing stays inside the central 80% so "maskable" crops are safe.
@@ -48,6 +48,24 @@ export const ICONS = {
 <path d="M196 196v-26a60 60 0 0 1 120 0v26" fill="none" stroke="#fff" stroke-width="26" stroke-linecap="round"/>
 <path d="M138 196h236l-14 196a22 22 0 0 1-22 20H174a22 22 0 0 1-22-20z" fill="#fff" stroke="#fff" stroke-width="12" stroke-linejoin="round"/>
 <path d="M200 306l40 40 76-82" fill="none" stroke="#177245" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`,
+  },
+  // 落貨記錄: blue (app accent #2563eb), a clipboard order slip with
+  // rows and a tick — the paper order form, checked off as it arrives.
+  orderslip: {
+    name: "落貨記錄",
+    short: "落貨",
+    color: "#2563eb",
+    svg: (rounded) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<rect width="512" height="512" ${rounded ? 'rx="112"' : ""} fill="#2563eb"/>
+<rect x="146" y="96" width="220" height="320" rx="20" fill="#fff"/>
+<rect x="206" y="72" width="100" height="48" rx="24" fill="#1d4ed8"/>
+<g stroke="#2563eb" stroke-width="20" stroke-linecap="round" fill="none">
+  <path d="M182 172h148"/>
+  <path d="M182 228h148"/>
+  <path d="M182 284h92"/>
+</g>
+<path d="M182 348l26 26 56-60" fill="none" stroke="#2563eb" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`,
   },
   // 管理頁 (invite links): indigo, a key with an amber "+" badge — "give

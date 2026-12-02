@@ -25,6 +25,7 @@ export const SPLASH_SIZES = [
 export const SPLASH_BG = {
   stock: { light: "#f7f7f5", dark: "#131110" },
   groupbuy: { light: "#faf9f6", dark: "#141311" },
+  orderslip: { light: "#f7f9fc", dark: "#10151d" },
   admin: { light: "#f6f6f3", dark: "#141413" },
   key: { light: "#f6f6f3", dark: "#141413" },
 };

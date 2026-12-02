@@ -4,7 +4,9 @@
 // stubbed so oauth2/sheets.googleapis.com are answered from mock.js's
 // in-memory sheets (plus an empty 鑰匙簿) and api.resend.com is caught.
 // Chromium's virtual authenticator plays Face ID. Covers: the dead-page gate,
-// invite → device passkey → owner ticks person + device → both apps work;
+// invite → device passkey → owner ticks person + device → all three apps work;
+// 落貨記錄 (orderslip): its own Sheet plus a read-only join to the stock
+// Sheet, 閱讀 vs 寫入 per app, and the 落貨 column at the end of 鑰匙 / 邀請;
 // the same link on another device (blocked, owner emailed); a synced passkey
 // in another cookie jar (home-screen app) unlocking without a new device;
 // revoking devices / people / invites; 閱讀 (read only) vs 寫入 per app,
@@ -105,17 +107,18 @@ const get = (q, headers = {}) => realFetch(`${base}/${q}`, { headers });
 const code = (label) => tab("設定").grid.find((row) => row[0] === label)?.[1];
 const GB = "DEMO_GROUPBUY_SHEET_ID";
 const WH = "DEMO_WAREHOUSE_SHEET_ID";
+const OS = "DEMO_ORDERSLIP_SHEET_ID";
 const tick = (t, row, col, v) => { tab(t).grid[row][col] = v ? "TRUE" : "FALSE"; forgetCache(); };
-/** Owner picks 閱讀 / 寫入 / blank in 鑰匙 (col 1 = 倉庫, 2 = 團購). */
+/** Owner picks 閱讀 / 寫入 / blank in 鑰匙 (col 1 = 倉庫, 2 = 團購, 6 = 落貨). */
 const setLevel = (row, col, v) => { tab("鑰匙").grid[row][col] = v; forgetCache(); };
 let r, text;
 
 // --- setup + gate -----------------------------------------------------------------
 r = await get("?invite=wrong");
 check("wrong invite → dead page", r.status === 404 && isDead(await r.text()));
-check("first use created 鑰匙 / 裝置 / 邀請 / 設定", tab("鑰匙")?.grid[0].join("|") === "名|倉庫|團購|申請|申請時間|Key 指紋" &&
+check("first use created 鑰匙 / 裝置 / 邀請 / 設定", tab("鑰匙")?.grid[0].join("|") === "名|倉庫|團購|申請|申請時間|Key 指紋|落貨" &&
   tab("裝置")?.grid[0].join("|") === "名|批准|裝置|登記時間|Key 指紋|Passkey ID|算法|公鑰" &&
-  tab("邀請")?.grid[0].join("|") === "邀請碼|倉庫|團購|畀邊個|建立時間|到期|可用次數|已用" && !!tab("設定"));
+  tab("邀請")?.grid[0].join("|") === "邀請碼|倉庫|團購|畀邊個|建立時間|到期|可用次數|已用|落貨" && !!tab("設定"));
 check("original tab left alone", win.__ss[ACCESS].tabs[0].title === "工作表1");
 const admin = code("管理碼");
 check("設定 has a long 管理碼 and no fixed invite codes", /^[a-z2-9]{24}$/.test(admin ?? "") && !code("倉庫邀請碼") && !code("團購邀請碼") && !code("倉庫＋團購邀請碼"));
@@ -159,8 +162,8 @@ const mkInvite = async (apps, extra = {}) => (await (await accessReq({ action: "
 const inv = { groupbuy: await mkInvite(["groupbuy"]), both: await mkInvite(["stock", "groupbuy", "nope"]) };
 {
   const row = tab("邀請").grid.find((x) => x[0] === inv.both);
-  check("邀請 row: code, ☑ 倉庫 ☑ 團購, time, no expiry / limit, 已用 0", /^[a-z2-9]{16}$/.test(inv.both) && row[1] === "TRUE" && row[2] === "TRUE" &&
-    /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(row[4]) && row[5] === "" && row[6] === "" && row[7] === "0", JSON.stringify(row));
+  check("邀請 row: code, ☑ 倉庫 ☑ 團購, time, no expiry / limit, 已用 0, 落貨 ☐", /^[a-z2-9]{16}$/.test(inv.both) && row[1] === "TRUE" && row[2] === "TRUE" &&
+    /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(row[4]) && row[5] === "" && row[6] === "" && row[7] === "0" && row[8] === "FALSE", JSON.stringify(row));
 }
 for (const q of ["?app=stock", "?app=stock&key=wrong", "?app=nope&key=x", "", "?app=&key=", "?key=" + "k".repeat(32), `?invite=${inv.groupbuy}&app=stock`]) {
   r = await get(q);
@@ -207,7 +210,7 @@ await O.page.waitForSelector(".inv");
 check("…邀請連結 tab shows the invite form; URL keeps ?admin + #invites", (await O.page.locator("#people-tab").isHidden()) &&
   new URL(O.page.url()).searchParams.get("admin") === admin && new URL(O.page.url()).hash === "#invites");
 check("管理 page lists the links made so far", (await O.page.locator(".inv").count()) === 2 && (await O.page.locator("#legacy").isHidden()));
-check("管理 page: 倉庫 ticked by default, 團購 not", (await O.page.isChecked("input[value=stock]")) && !(await O.page.isChecked("input[value=groupbuy]")));
+check("管理 page: 倉庫 ticked by default, 團購 / 落貨 not", (await O.page.isChecked("input[value=stock]")) && !(await O.page.isChecked("input[value=groupbuy]")) && !(await O.page.isChecked("input[value=orderslip]")));
 await O.page.uncheck("input[value=stock]");
 await O.page.click("text=整條連結");
 check("管理 page: nothing picked → asks for an app", (await O.page.innerText("#err")).includes("最少揀一個"));
@@ -224,7 +227,7 @@ check("管理 page: 複製 copies the link", (await O.page.evaluate(() => naviga
 {
   const row = tab("邀請").grid.find((x) => x[0] === inv.stock);
   const days = (Date.parse(row?.[5].replace(" ", "T") + "Z") - Date.parse(row?.[4].replace(" ", "T") + "Z")) / 86400_000;
-  check("邀請 row: 倉庫 only, 畀 阿明, 7 days, 1 use", row[1] === "TRUE" && row[2] === "FALSE" && row[3] === "阿明" && days === 7 && row[6] === "1" && row[7] === "0", JSON.stringify(row));
+  check("邀請 row: 倉庫 only, 畀 阿明, 7 days, 1 use, 落貨 ☐", row[1] === "TRUE" && row[2] === "FALSE" && row[3] === "阿明" && days === 7 && row[6] === "1" && row[7] === "0" && row[8] === "FALSE", JSON.stringify(row));
 }
 check("管理 page: list now has 3 links, newest first", (await O.page.locator(".inv").count()) === 3 && (await O.page.locator(".inv").first().innerText()).includes("阿明"));
 await O.page.screenshot({ path: new URL("web_admin.png", import.meta.url).pathname });
@@ -253,8 +256,8 @@ check("key page: asks to register this device; 倉庫 等緊批准; no 開啟", 
   /倉庫存貨\s*等緊批准/.test(body) && !body.includes("團購") && (await page.locator("#unlock").count()) === 0 && (await page.locator("a.btn").count()) === 0, body.replace(/\s+/g, " "));
 await page.screenshot({ path: new URL("web_key_register.png", import.meta.url).pathname });
 const amRow = tab("鑰匙").grid[1];
-check("鑰匙 row: both apps blank, 申請=倉庫, fingerprint only", amRow[0] === "阿明 <b>" && amRow[1] === "" && amRow[2] === "" && amRow[3] === "倉庫" &&
-  amRow[5] === sha(myKey) && !JSON.stringify(win.__ss[ACCESS]).includes(myKey), JSON.stringify(amRow));
+check("鑰匙 row: all three apps blank, 申請=倉庫, fingerprint only", amRow[0] === "阿明 <b>" && amRow[1] === "" && amRow[2] === "" && amRow[3] === "倉庫" &&
+  amRow[5] === sha(myKey) && amRow[6] === "" && !JSON.stringify(win.__ss[ACCESS]).includes(myKey), JSON.stringify(amRow));
 check("owner emailed on applying: 新申請 with the apps + the link's note", emails.length === 1 && emails[0].subject.includes("阿明") && emails[0].subject.includes("新申請：倉庫") &&
   emails[0].text.includes("未登記裝置") && emails[0].text.includes("邀請連結備註：阿明") && emails[0].text.includes(ACCESS), emails[0]?.subject);
 check("1-use link: counted, then dead", tab("邀請").grid.find((x) => x[0] === inv.stock)?.[7] === "1" && (await get(`?invite=${inv.stock}`)).status === 404);
@@ -276,10 +279,11 @@ await page.click("#enroll");
 await page.waitForSelector("text=呢部裝置等緊批准", { timeout: 15000 });
 await page.screenshot({ path: new URL("web_key_pending.png", import.meta.url).pathname });
 {
-  const cells = accessWrites.findLast((w) => w.requests?.[0]?.appendCells?.rows?.[0]?.values?.length === 6)?.requests[0].appendCells.rows[0].values ?? [];
+  const cells = accessWrites.findLast((w) => w.requests?.[0]?.appendCells?.rows?.[0]?.values?.length === 7)?.requests[0].appendCells.rows[0].values ?? [];
   const dv = cells[1]?.dataValidation;
-  check("new 鑰匙 row: 倉庫 / 團購 are 閱讀／寫入 dropdowns", dv?.condition?.type === "ONE_OF_LIST" && dv.strict &&
-    dv.condition.values.map((v) => v.userEnteredValue).join("|") === "閱讀|寫入" && JSON.stringify(cells[2]?.dataValidation) === JSON.stringify(dv), JSON.stringify(cells[1]));
+  check("new 鑰匙 row: 倉庫 / 團購 / 落貨 are 閱讀／寫入 dropdowns", dv?.condition?.type === "ONE_OF_LIST" && dv.strict &&
+    dv.condition.values.map((v) => v.userEnteredValue).join("|") === "閱讀|寫入" && JSON.stringify(cells[2]?.dataValidation) === JSON.stringify(dv) &&
+    JSON.stringify(cells[6]?.dataValidation) === JSON.stringify(dv), JSON.stringify(cells[1]));
 }
 const devA = tab("裝置").grid[1];
 check("裝置 row: unticked, label, fingerprint, passkey id, ES256 public key", devA?.[0] === "阿明 <b>" && devA[1] === "FALSE" && devA[2] === "Linux · Chrome" &&
@@ -411,7 +415,10 @@ await page.goto(`${base}/?app=groupbuy&key=${mk}`);
 await page.waitForSelector("text=Alice", { timeout: 10000 });
 check("閱讀 UI (團購): 只可閱讀 shown, no swipe to pick up", (await page.locator("text=只可閱讀").count()) === 1 && (await page.locator("[role=slider]").count()) === 0 &&
   (await page.innerText("body")).includes("已領取"));
-check("閱讀 UI (團購): staff note shown, no ✎ to add or edit", (await page.innerText("body")).includes("已打電話") && (await page.locator("button", { hasText: "✎" }).count()) === 0);
+// The ✎ buttons live on the order cards (inside the order <ul>); the
+// "✎ 員工備註" filter chip above the list is also a <button> with a ✎,
+// so the count is scoped to the cards.
+check("閱讀 UI (團購): staff note shown, no ✎ to add or edit", (await page.innerText("body")).includes("已打電話") && (await page.locator("ul button", { hasText: "✎" }).count()) === 0);
 await page.screenshot({ path: new URL("web_gb_readonly.png", import.meta.url).pathname });
 setLevel(1, 1, "閱讀");
 await page.goto(`${base}/?app=stock&key=${mk}`);
@@ -438,6 +445,79 @@ setLevel(1, 2, "亂打嘢");
 r = await sheetsReq(auth, { app: "groupbuy", tool: "get_spreadsheet", input: { spreadsheetId: GB } });
 check("anything but 閱讀／寫入 = no access", r.status === 401);
 setLevel(1, 2, "寫入");
+
+// --- 落貨記錄 (orderslip): own Sheet + read-only join to the stock Sheet -----
+// 阿明 has no 落貨 permission yet: the api refuses, and the page is not the app.
+r = await sheetsReq(auth, { app: "orderslip", tool: "get_spreadsheet", input: { spreadsheetId: OS } });
+check("no 落貨 yet: orderslip api → 401", r.status === 401);
+{
+  const invOS = await mkInvite(["orderslip"]);
+  const row = tab("邀請").grid.find((x) => x[0] === invOS);
+  check("落貨 invite row: 落貨 ☑ only (col I)", row[1] === "FALSE" && row[2] === "FALSE" && row[8] === "TRUE", JSON.stringify(row));
+  text = await (await get(`?invite=${invOS}`)).text();
+  check("落貨 invite form lists 落貨記錄 only", text.includes("落貨記錄") && !text.includes("倉庫存貨") && !text.includes("團購記錄"));
+  await accessReq({ action: "admin-revoke", admin, code: invOS });
+}
+setLevel(1, 6, "寫入");
+text = await (await get(`?key=${mk}`, { cookie: ckA })).text();
+check("key page: 落貨 added, all three 可以改", text.includes("落貨") && (text.match(/可以改/g) ?? []).length === 3 && !text.includes("只可閱讀"));
+r = await get(`?app=orderslip&key=${mk}`, { cookie: ckA });
+check("approved: orderslip app opens, told 寫入", r.status === 200 && (await r.text()) === withLevel(PAGES.orderslip, "write") &&
+  withLevel(PAGES.orderslip, "write").includes('<meta name="app-access" content="write" />'));
+{
+  const html = await (await get(`?app=orderslip&key=${mk}`, { cookie: ckA })).text();
+  const hrefs = [...html.matchAll(/<link rel="(?:icon|apple-touch-icon|manifest)"[^>]*href="([^"]+)"/g)].map((m) => m[1]);
+  const codes = await Promise.all(hrefs.map(async (h) => (await realFetch(base + h)).status));
+  check("orderslip page links its 4 icon files and all load", hrefs.length === 4 && hrefs.every((h) => h.includes("orderslip")) && codes.every((c) => c === 200), JSON.stringify(hrefs));
+}
+r = await sheetsReq(auth, { app: "orderslip", tool: "get_spreadsheet", input: { spreadsheetId: OS } });
+check("orderslip: own Sheet reads ok", r.status === 200);
+r = await sheetsReq(auth, { app: "orderslip", tool: "get_values", input: { spreadsheetId: WH, range: "Sheet1!A1:H2" } });
+check("orderslip: stock Sheet (join) reads ok", r.status === 200);
+r = await sheetsReq(auth, { app: "orderslip", tool: "get_values", input: { spreadsheetId: GB, range: "'2026-11-23'!A1:B2" } });
+check("orderslip: a third Sheet → 403", r.status === 403);
+const osBefore = JSON.stringify(win.__ss[OS]);
+const whBefore = JSON.stringify(win.__ss[WH]);
+r = await sheetsReq(auth, { app: "orderslip", tool: "update_spreadsheet", input: { spreadsheetId: WH, requests: [{ updateCells: { start: { sheetId: 0, rowIndex: 1, columnIndex: 6 }, rows: [{ values: [{ userEnteredValue: { numberValue: 99 } }] }], fields: "userEnteredValue" } }] } });
+check("orderslip: write to the stock Sheet → 403, both Sheets untouched", r.status === 403 && JSON.stringify(win.__ss[WH]) === whBefore && JSON.stringify(win.__ss[OS]) === osBefore, JSON.stringify(await r.json()));
+
+// the app itself: names joined live from stock, totals, short / pending / missing
+await page.goto(`${base}/?app=orderslip&key=${mk}`);
+await page.waitForSelector("text=永達 嘉美雞", { timeout: 10000 });
+body = await page.innerText("body");
+check("orderslip list renders: joined name + packing, totals 4 樣 · 落貨 9 · 實收 2", body.includes("7's") && body.includes("共") && /4\s*樣/.test(body) &&
+  body.includes("落貨總數") && body.includes("實收總數"), body.replace(/\s+/g, " ").slice(0, 400));
+check("orderslip: 倉存冇呢隻 / 送少咗 / 未到貨 chips shown", body.includes("倉存冇呢隻") && body.includes("送少咗") && body.includes("未到貨"));
+check("orderslip: handwritten no-code row shown as written", body.includes("肉卷盒9x9"));
+check("orderslip: 寫入 shows 編輯, no 只可閱讀", (await page.locator("button", { hasText: "編輯" }).count()) === 4 && (await page.locator("text=只可閱讀").count()) === 0);
+await page.screenshot({ path: new URL("web_os.png", import.meta.url).pathname });
+{
+  // Edit the first row (1212965, Sheet row 2): record 實收 2, keep the rest.
+  await page.locator("button", { hasText: "編輯" }).first().click();
+  await page.fill("#row2-received", "2");
+  await page.click("text=儲存");
+  await page.locator("#row2-received").waitFor({ state: "detached", timeout: 5000 });
+  const g = win.__ss[OS].tabs[0].grid[1];
+  check("orderslip edit writes I only: 實收 2, F/H/J untouched", g[8] === "2" && g[5] === "2" && g[7] === "" && g[9] === "", JSON.stringify(g));
+  await page.waitForSelector("text=實收", { timeout: 5000 });
+}
+// --- 閱讀 for 落貨: server 403 + hidden edit controls, other apps unaffected ---
+setLevel(1, 6, "閱讀");
+r = await sheetsReq(auth, { app: "orderslip", tool: "get_values", input: { spreadsheetId: OS, range: "'2026-12-02'!A1:J3" } });
+check("閱讀 (落貨): get_values ok", r.status === 200);
+const osBefore2 = JSON.stringify(win.__ss[OS]);
+r = await sheetsReq(auth, { app: "orderslip", tool: "update_spreadsheet", input: { spreadsheetId: OS, requests: [{ updateCells: { start: { sheetId: 111, rowIndex: 1, columnIndex: 8 }, rows: [{ values: [{ userEnteredValue: { stringValue: "5" } }] }], fields: "userEnteredValue" } }] } });
+j = await r.json();
+check("閱讀 (落貨): update_spreadsheet → 403 read_only, Sheet untouched", r.status === 403 && j.error?.code === "read_only" && j.error.message.includes("閱讀") && JSON.stringify(win.__ss[OS]) === osBefore2, JSON.stringify(j));
+r = await get(`?app=orderslip&key=${mk}`, { cookie: ckA });
+check("閱讀 (落貨): page told read", (await r.text()) === withLevel(PAGES.orderslip, "read"));
+await page.goto(`${base}/?app=orderslip&key=${mk}`);
+await page.waitForSelector("text=永達 嘉美雞", { timeout: 10000 });
+check("閱讀 UI (落貨): 只可閱讀 shown, no 編輯 buttons", (await page.locator("text=只可閱讀").count()) === 1 && (await page.locator("button", { hasText: "編輯" }).count()) === 0);
+await page.screenshot({ path: new URL("web_os_readonly.png", import.meta.url).pathname });
+r = await sheetsReq(auth, { app: "stock", tool: "get_spreadsheet", input: { spreadsheetId: WH } });
+check("閱讀 for 落貨 leaves 倉庫 at 寫入", r.status === 200);
+setLevel(1, 6, "寫入");
 
 const bad = await page.evaluate(async () => (await fetch("/api/sheets", { method: "POST", headers: { "content-type": "application/json", "x-app-key": "bad" }, body: JSON.stringify({ app: "stock" }) })).status);
 check("api from page with bad key → 401", bad === 401);
@@ -771,7 +851,7 @@ check("…and not re-created", (await accessReq({ action: "status", key: fangKey
   check("old ticked ☐ = 寫入, unticked = none", j.apps.stock.level === "write" && j.apps.groupbuy.level === null, JSON.stringify(j.apps));
   check("old ☐ cells upgraded once: TRUE → 寫入, FALSE → blank, dropdown on each", row[1] === "寫入" && row[2] === "" &&
     req.length >= 2 && req.every((q) => q.updateCells?.rows[0].values[0].dataValidation?.condition?.type === "ONE_OF_LIST") &&
-    !tab("鑰匙").grid.slice(1).some((x) => /^(TRUE|FALSE)$/.test(x[1]) || /^(TRUE|FALSE)$/.test(x[2])), JSON.stringify(row));
+    !tab("鑰匙").grid.slice(1).some((x) => /^(TRUE|FALSE)$/.test(x[1]) || /^(TRUE|FALSE)$/.test(x[2]) || /^(TRUE|FALSE)$/.test(x[6])), JSON.stringify(row));
   forgetCache();
   accessWrites.length = 0;
   await accessReq({ action: "status", key: oldKey });

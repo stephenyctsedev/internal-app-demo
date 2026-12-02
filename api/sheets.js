@@ -4,7 +4,9 @@
 // the same shapes, but only for the spreadsheet that ?app= is allowed to use.
 // A person set to 閱讀 (read only) for that app in the 鑰匙簿 gets the two
 // read tools only; every update_spreadsheet is refused here, whatever the
-// page sends.
+// page sends. One app (orderslip) also reads a second Sheet — its
+// joinSpreadsheetId in APPS — for the live name join; that Sheet is
+// read-only here too, and writes to it are always refused.
 import { APPS, HttpError, securityHeaders, serviceAccountEmail, sheetsApi } from "./_lib.js";
 import { accessLevel } from "./_access.js";
 import { langOf, localize } from "./_i18n.js";
@@ -32,7 +34,13 @@ async function run(tool, input, spreadsheetId) {
   switch (tool) {
     case "get_values": {
       if (typeof input?.range !== "string") throw new HttpError(400, "tool_error", "range missing");
-      const r = await sheetsApi("GET", `${id}/values/${encodeURIComponent(input.range)}`);
+      // valueRenderOption=FORMULA returns a formula cell as its formula
+      // text instead of its computed value (orderslip reads the 備註
+      // column this way, so the automatic 倉存冇呢隻 marker is never
+      // mistaken for editable text). Anything else is ignored.
+      const vro = input?.valueRenderOption;
+      const q = vro === "FORMULA" || vro === "FORMATTED_VALUE" || vro === "UNFORMATTED_VALUE" ? `?valueRenderOption=${vro}` : "";
+      const r = await sheetsApi("GET", `${id}/values/${encodeURIComponent(input.range)}${q}`);
       return { range: r.range, values: r.values ?? [] };
     }
     case "get_spreadsheet": {
@@ -78,14 +86,22 @@ export default async function handler(req, res) {
     if (typeof app !== "string" || !Object.hasOwn(APPS, app)) throw new HttpError(400, "tool_error", "unknown app");
     const level = await accessLevel(app, req.headers["x-app-key"], req.headers.cookie);
     if (!level) throw new HttpError(401, "bad_key", "bad key");
-    const { spreadsheetId } = APPS[app];
-    if (body.input?.spreadsheetId !== spreadsheetId) {
+    const own = APPS[app].spreadsheetId;
+    const join = APPS[app].joinSpreadsheetId ?? null;
+    const target = body.input?.spreadsheetId;
+    if (body.tool === "update_spreadsheet") {
+      // Writes go only to the app's own Sheet — never to the join Sheet,
+      // and never to any other Sheet.
+      if (target !== own) {
+        throw new HttpError(403, "tool_error", "spreadsheet not allowed for this app");
+      }
+      if (level !== "write") {
+        throw new HttpError(403, "read_only", "你只有閱讀權限，改唔到 Sheet。要改嘢請搵管理員。");
+      }
+    } else if (target !== own && target !== join) {
       throw new HttpError(403, "tool_error", "spreadsheet not allowed for this app");
     }
-    if (body.tool === "update_spreadsheet" && level !== "write") {
-      throw new HttpError(403, "read_only", "你只有閱讀權限，改唔到 Sheet。要改嘢請搵管理員。");
-    }
-    send(200, await run(body.tool, body.input, spreadsheetId));
+    send(200, await run(body.tool, body.input, target));
   } catch (e) {
     if (e instanceof HttpError) {
       // The one message the app shows as-is (shared/sheets.ts webFriendly).

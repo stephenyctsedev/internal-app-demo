@@ -6,6 +6,12 @@ import { createSign } from "node:crypto";
 export const APPS = {
   stock: { spreadsheetId: "DEMO_WAREHOUSE_SHEET_ID", label: "倉庫", title: "倉庫存貨", titleEn: "Warehouse Stock" },
   groupbuy: { spreadsheetId: "DEMO_GROUPBUY_SHEET_ID", label: "團購", title: "團購記錄", titleEn: "Group Buy" },
+  // 落貨記錄 reads TWO Sheets: it writes only its own order Sheet, but
+  // joins each 貨品編號 live against the 倉庫存貨 Sheet (Sheet1) for
+  // 中文名 / 英文名 / 包裝/規格 / 單位. The join Sheet is read-only:
+  // api/sheets.js allows get_values / get_spreadsheet on it, never a
+  // write. See artifacts/orderslip/src/api.ts for the join itself.
+  orderslip: { spreadsheetId: "DEMO_ORDERSLIP_SHEET_ID", label: "落貨", title: "落貨記錄", titleEn: "Order Slips", joinSpreadsheetId: "DEMO_WAREHOUSE_SHEET_ID" },
 };
 
 export const RATE_LIMITED = "Google Sheet 每分鐘讀寫次數到咗上限，請等一分鐘再試。";

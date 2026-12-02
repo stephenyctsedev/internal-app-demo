@@ -45,6 +45,7 @@ const mcp = await win.claude.use("mcp");
 const tool = async (t, input) => (await mcp.callTool("Google Sheets", t, input)).payload;
 const calls = [];
 const accessWrites = []; // batchUpdate bodies sent to the 鑰匙簿
+const osWrites = []; // batchUpdate bodies sent to the 落貨單 Sheet
 const realFetch = globalThis.fetch;
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = async (url, init = {}) => {
@@ -71,9 +72,10 @@ globalThis.fetch = async (url, init = {}) => {
         const ranges = u.searchParams.getAll("ranges");
         return json(200, { valueRanges: await Promise.all(ranges.map((range) => tool("get_values", { spreadsheetId: id, range }))) });
       }
-      if (m[2]) return json(200, await tool("get_values", { spreadsheetId: id, range: decodeURIComponent(m[2]) }));
+      if (m[2]) return json(200, await tool("get_values", { spreadsheetId: id, range: decodeURIComponent(m[2]), valueRenderOption: u.searchParams.get("valueRenderOption") ?? undefined }));
       if (u.pathname.endsWith(":batchUpdate")) {
         if (id === ACCESS) accessWrites.push(JSON.parse(init.body));
+        if (id === "DEMO_ORDERSLIP_SHEET_ID") osWrites.push(JSON.parse(init.body));
         return json(200, (await tool("update_spreadsheet", { spreadsheetId: id, ...JSON.parse(init.body) })).content);
       }
       return json(200, (await tool("get_spreadsheet", { spreadsheetId: id })).content);
@@ -499,7 +501,64 @@ await page.screenshot({ path: new URL("web_os.png", import.meta.url).pathname })
   await page.locator("#row2-received").waitFor({ state: "detached", timeout: 5000 });
   const g = win.__ss[OS].tabs[0].grid[1];
   check("orderslip edit writes I only: 實收 2, F/H/J untouched", g[8] === "2" && g[5] === "2" && g[7] === "" && g[9] === "", JSON.stringify(g));
+  const rq = osWrites.at(-1)?.requests ?? [];
+  check("…one updateCells, I as a NUMBER (not text '2')", rq.length === 1 && rq[0].updateCells.start.columnIndex === 8 &&
+    rq[0].updateCells.rows[0].values[0].userEnteredValue?.numberValue === 2, JSON.stringify(rq));
   await page.waitForSelector("text=實收", { timeout: 5000 });
+}
+{
+  // 備註 on a formula row (9999999, Sheet row 3): type text → static text;
+  // empty it again → the marker comes back as a real FORMULA, not text.
+  const H = `${OS}|2026-12-02|2|7`;
+  const formula = win.__fx[H];
+  const editRow3 = async () => {
+    await page.locator("li", { has: page.locator("text=9999999") }).locator("button", { hasText: "編輯" }).click();
+    await page.locator("#row3-received").waitFor({ timeout: 5000 });
+  };
+  const save = async () => {
+    await page.click("text=儲存");
+    await page.locator("#row3-received").waitFor({ state: "detached", timeout: 5000 });
+    await page.waitForLoadState("networkidle"); // the list re-reads the Sheet
+  };
+  await editRow3();
+  const notesBox = page.locator("#row3-notes");
+  check("formula 備註 starts empty in the editor (marker not editable text)", (await notesBox.inputValue()) === "");
+  await notesBox.fill("單上寫 1cs");
+  const n0 = osWrites.length;
+  await save();
+  let rq = osWrites.at(-1)?.requests ?? [];
+  check("typed 備註 → H only, as text, formula gone", osWrites.length === n0 + 1 && rq.length === 1 && rq[0].updateCells.start.columnIndex === 7 &&
+    rq[0].updateCells.rows[0].values[0].userEnteredValue?.stringValue === "單上寫 1cs" && win.__fx[H] === undefined &&
+    win.__ss[OS].tabs[0].grid[2][7] === "單上寫 1cs", JSON.stringify(rq));
+  await editRow3();
+  check("…and the editor shows it next time", (await notesBox.inputValue()) === "單上寫 1cs");
+  await notesBox.fill("");
+  await save();
+  rq = osWrites.at(-1)?.requests ?? [];
+  check("emptied 備註 → canonical marker restored as formulaValue (not stringValue)", rq.length === 1 &&
+    rq[0].updateCells.rows[0].values[0].userEnteredValue?.formulaValue === formula && win.__fx[H] === formula, JSON.stringify(rq));
+  // Saving again with nothing changed writes nothing at all.
+  await editRow3();
+  const n1 = osWrites.length;
+  await save();
+  check("save with nothing changed → no write", osWrites.length === n1);
+}
+{
+  // The handwritten no-code row (Sheet row 5) is deleted in the Sheet
+  // while it is open in the editor: row 5 is now empty, its code is
+  // still blank — the save must be refused, not written into row 5.
+  await page.locator("li", { has: page.locator("text=肉卷盒9x9") }).locator("button", { hasText: "編輯" }).click();
+  await page.fill("#row5-received", "3");
+  const grid = win.__ss[OS].tabs[0].grid;
+  const removed = grid.splice(4, 1);
+  const before = JSON.stringify(grid);
+  const n = osWrites.length;
+  await page.click("text=儲存");
+  await page.waitForSelector("text=呢一行喺 Sheet 度已經變咗", { timeout: 5000 });
+  check("no-code row moved away → refused, nothing written", osWrites.length === n && JSON.stringify(grid) === before);
+  grid.splice(4, 0, ...removed);
+  await page.reload();
+  await page.waitForSelector("text=永達 嘉美雞", { timeout: 10000 });
 }
 // --- 閱讀 for 落貨: server 403 + hidden edit controls, other apps unaffected ---
 setLevel(1, 6, "閱讀");

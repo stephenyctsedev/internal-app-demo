@@ -60,6 +60,17 @@ function ItemRow({ item, tab }: { item: OrderItem; tab: string }) {
   const [receivedQty, setReceivedQty] = useState(item.received_qty);
   const [deliveryNo, setDeliveryNo] = useState(item.delivery_no);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // What the row looked like when editing started: the save checks the
+  // live Sheet row still matches it (so a moved / meanwhile-edited row
+  // is refused) and writes only the cells that differ from it.
+  const [original, setOriginal] = useState<{
+    page: string;
+    sheet_desc: string;
+    order_qty: string;
+    notes: string;
+    received_qty: string;
+    delivery_no: string;
+  } | null>(null);
   // Once this row's 備註 has been the automatic formula during this
   // session, emptying the note restores that formula — even if an
   // earlier save in the same session replaced it with static text.
@@ -69,17 +80,20 @@ function ItemRow({ item, tab }: { item: OrderItem; tab: string }) {
   }, [item.notes_is_formula]);
 
   const update = useMutation({
-    mutationFn: async () =>
-      await api.updateOrderRow({
+    mutationFn: async () => {
+      if (!original) throw new Error(t("請重新撳「編輯」再試。", "Please tap Edit again."));
+      return await api.updateOrderRow({
         tab,
         row_number: item.row_number,
         stock_code: item.stock_code,
+        original,
         order_qty: orderQty,
         notes,
         notes_restore_formula: hadFormula,
         received_qty: receivedQty,
         delivery_no: deliveryNo,
-      }),
+      });
+    },
     onSuccess: () => {
       setEditing(false);
       setSaveError(null);
@@ -91,10 +105,19 @@ function ItemRow({ item, tab }: { item: OrderItem; tab: string }) {
   });
 
   const startEdit = () => {
-    setOrderQty(item.order_qty);
     // A formula 備註 is never shown as editable text: the field starts
     // empty and the auto-marker is explained under the field instead.
-    setNotes(item.notes_is_formula ? "" : item.notes);
+    const startNotes = item.notes_is_formula ? "" : item.notes;
+    setOriginal({
+      page: item.page,
+      sheet_desc: item.sheet_desc,
+      order_qty: item.order_qty,
+      notes: startNotes,
+      received_qty: item.received_qty,
+      delivery_no: item.delivery_no,
+    });
+    setOrderQty(item.order_qty);
+    setNotes(startNotes);
     setReceivedQty(item.received_qty);
     setDeliveryNo(item.delivery_no);
     setSaveError(null);

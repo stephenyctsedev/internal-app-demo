@@ -60,11 +60,19 @@
 // 「倉存冇呢隻」 as editable text. On save: typed text is written as
 // a static value (replacing the formula, as the user asked); an
 // emptied note on a formula row restores the canonical formula for
-// that row instead of blanking the cell; and a live formula cell is
-// never overwritten with an empty string. Every write is re-read and
-// verified before the call returns.
+// that row (as a real formulaValue, never as text) instead of
+// blanking the cell; and a live formula cell is never overwritten
+// with an empty string.
+//
+// A save writes ONLY the cells the user actually changed, and only
+// after checking the live row still holds exactly what the editor
+// showed (頁, 貨品編號, C 欄, F, H, I, J) — so a row that moved (rows
+// inserted / deleted above it) or that someone else edited meanwhile
+// is refused instead of being overwritten. Plain numbers in 落貨數量 /
+// 實收數量 are written as numbers, so the Sheet's own sums count them.
+// Every write is re-read and verified before the call returns.
 
-import { a1, batchUpdate, getTabs, getValues, writeRow, type Tab } from "../../shared/sheets";
+import { a1, batchUpdate, getTabs, getValues, type Tab } from "../../shared/sheets";
 import { t as tr } from "../../shared/i18n";
 
 export const SPREADSHEET_ID = "DEMO_ORDERSLIP_SHEET_ID";
@@ -113,6 +121,8 @@ export type OrderItem = {
   unit: string;
   notes: string;
   notes_is_formula: boolean;
+  /** The order Sheet's own C 欄 text, as-is (row identity check on save). */
+  sheet_desc: string;
   received_qty: string;
   received_qty_num: number | null;
   delivery_no: string;
@@ -198,6 +208,10 @@ function cleanNotes(raw: string): string {
         part !== "" &&
         part !== "倉存冇呢隻" &&
         part !== "手寫描述，冇編號" &&
+        // The marker formula saved as plain TEXT by an earlier version
+        // (it showed the formula itself in the cell) — not a note
+        // either; saving the row with an empty 備註 repairs it.
+        !(part.startsWith("=") && part.includes("倉存冇呢隻")) &&
         // The 備註 marker is a Sheet formula now; before its
         // IMPORTRANGE access is granted it can surface as a bare
         // spreadsheet error string, which is not a note.
@@ -220,10 +234,10 @@ function notesFormula(rowNumber: number): string {
 }
 
 /**
- * Compares a value just written with USER_ENTERED parsing against the
- * formatted value read back: equal when the strings match, or when
- * both parse as the same number (so "2" written and "2" read back, or
- * "34.20" written and "34.2" read back, both verify).
+ * Compares a value just written against the formatted value read back:
+ * equal when the strings match, or when both parse as the same number
+ * (a number cell can read back as "34.2" for 34.20, or "2.00" for 2
+ * under a number format).
  */
 function cellValuesMatch(written: string, readBack: string): boolean {
   const w = written.trim();
@@ -233,6 +247,55 @@ function cellValuesMatch(written: string, readBack: string): boolean {
   const wn = Number(w);
   const rn = Number(r);
   return Number.isFinite(wn) && Number.isFinite(rn) && wn === rn;
+}
+
+type CellData = Record<string, unknown>;
+
+const PLAIN_NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)$/;
+
+/** F 落貨數量 / I 實收數量: a plain number goes in as a NUMBER cell (so
+ *  the Sheet's sums count it); anything else (1cs, 2.5kg) as text,
+ *  verbatim. Empty clears the cell. */
+function qtyCell(v: string): CellData {
+  const s = v.trim();
+  if (s === "") return {};
+  if (PLAIN_NUMBER.test(s)) return { userEnteredValue: { numberValue: Number(s) } };
+  return { userEnteredValue: { stringValue: s } };
+}
+
+/** Text cell, stored as-is (never parsed). Empty clears the cell. */
+function textCell(v: string): CellData {
+  const s = v.trim();
+  return s === "" ? {} : { userEnteredValue: { stringValue: s } };
+}
+
+/** A real formula cell — a stringValue starting with "=" would be
+ *  stored as literal text, not as a formula. */
+function formulaCell(f: string): CellData {
+  return { userEnteredValue: { formulaValue: f } };
+}
+
+function setCell(sheetId: number, row1: number, col0: number, cell: CellData) {
+  return {
+    updateCells: {
+      start: { sheetId, rowIndex: row1 - 1, columnIndex: col0 },
+      rows: [{ values: [cell] }],
+      fields: "userEnteredValue",
+    },
+  };
+}
+
+/** H is a live formula: the FORMULA view starts with "=" while the
+ *  computed value does not (a TEXT cell that merely starts with "="
+ *  reads the same in both views). */
+function isLiveFormula(formulaView: string, formatted: string): boolean {
+  return formulaView.startsWith("=") && !formatted.startsWith("=");
+}
+
+/** What the editor's 備註 field starts with for a row: empty for any
+ *  formula-looking cell (the auto-marker is explained instead). */
+function shownNotes(formulaView: string, formatted: string): string {
+  return formulaView.startsWith("=") ? "" : cleanNotes(formatted);
 }
 
 /** RMD goods are the ones whose stock-Sheet 包裝/規格 mentions RMD. */
@@ -325,6 +388,7 @@ function parseOrder(
         unit: cellAt(row, ORDER_COL.unit),
         notes,
         notes_is_formula: notesIsFormula,
+        sheet_desc: cellAt(row, ORDER_COL.descText),
         ...received,
         not_in_stock: false,
         no_code: true,
@@ -345,6 +409,7 @@ function parseOrder(
       unit: info?.unit || cellAt(row, ORDER_COL.unit),
       notes,
       notes_is_formula: notesIsFormula,
+      sheet_desc: cellAt(row, ORDER_COL.descText),
       ...received,
       not_in_stock: !info,
       no_code: false,
@@ -415,25 +480,35 @@ export const api = {
   },
 
   /**
-   * Edits one existing row of an order-day tab: writes 落貨數量 (F),
-   * 備註 (H), 實收數量 (I) and 送貨單號 (J) for the given Sheet row
-   * number in one batchUpdate, then re-reads the row and verifies every
-   * written cell before returning. The row is identified by row number
-   * plus its 貨品編號 — if the Sheet row no longer holds that code,
-   * the write is refused. 備註 handling protects the automatic
-   * 倉存冇呢隻 formula: typed text is written as a static value; when
-   * the note is emptied and notes_restore_formula is set, the canonical
-   * auto-marker formula for that row is written back instead of a
-   * blank; a live formula cell is never overwritten with an empty
-   * string. Only the 落貨單 Sheet is written — stock quantities are
-   * never touched. Quantities are stored verbatim as typed (e.g. 1cs
-   * stays 1cs); RMD rows keep their KG received values and Dragon
-   * River rows their pack counts, with no conversion.
+   * Edits one existing row of an order-day tab: 落貨數量 (F), 備註 (H),
+   * 實收數量 (I) and 送貨單號 (J). `original` is what the editor showed
+   * when editing started; the live row must still match it exactly
+   * (頁, 貨品編號, C 欄 and all four editable cells), otherwise the
+   * row has moved or been edited by someone else and nothing is
+   * written. Only cells that differ from `original` are written, in
+   * one batchUpdate, then the row is re-read and each written cell
+   * verified. 備註 handling protects the automatic 倉存冇呢隻
+   * formula: typed text is written as a static value; an empty note
+   * with notes_restore_formula writes the canonical auto-marker
+   * formula back (as a formula) unless the cell already holds one; a
+   * live formula cell is never overwritten with an empty string. Only
+   * the 落貨單 Sheet is written — stock quantities are never touched.
+   * Quantities are kept as typed (1cs stays text 1cs; a plain number is
+   * stored as a number); RMD rows keep their KG received values and
+   * Dragon River rows their pack counts, with no conversion.
    */
   async updateOrderRow(args: {
     tab: string;
     row_number: number;
     stock_code: string;
+    original: {
+      page: string;
+      sheet_desc: string;
+      order_qty: string;
+      notes: string;
+      received_qty: string;
+      delivery_no: string;
+    };
     order_qty: string;
     notes: string;
     notes_restore_formula: boolean;
@@ -467,78 +542,118 @@ export const api = {
       );
     }
     const liveNotesFormula = cellAt(currentFormulas[0] ?? [], ORDER_COL.notes);
-    const liveNotesIsFormula = liveNotesFormula.startsWith("=");
+    const liveNotesText = cellAt(row, ORDER_COL.notes);
+    const liveNotesIsFormula = isLiveFormula(liveNotesFormula, liveNotesText);
 
-    // Decide what lands in H 備註 — the formula is never destroyed
-    // silently:
-    // - typed text → static value (an explicit user edit);
-    // - emptied + restore flag → the canonical auto-marker formula
-    //   (skipped when the cell already holds exactly that formula);
-    // - emptied + live formula → leave the cell untouched;
-    // - emptied otherwise → clear the cell.
-    let notesWrite: string | null;
-    if (args.notes !== "") {
-      notesWrite = args.notes;
-    } else if (args.notes_restore_formula) {
-      notesWrite = liveNotesIsFormula ? null : notesFormula(r);
-    } else if (liveNotesIsFormula) {
-      notesWrite = null;
-    } else {
-      notesWrite = "";
-    }
-
-    const requests: unknown[] = [writeRow(found.sheetId, r, ORDER_COL.orderQty, [args.order_qty])];
-    if (notesWrite !== null) {
-      requests.push(writeRow(found.sheetId, r, ORDER_COL.notes, [notesWrite]));
-    }
-    requests.push(
-      writeRow(found.sheetId, r, ORDER_COL.receivedQty, [args.received_qty]),
-      writeRow(found.sheetId, r, ORDER_COL.deliveryNo, [args.delivery_no]),
-    );
-    await writeOrFail(requests);
-
-    // Verify: re-read the row (formatted + formula view) and check
-    // every cell that was written.
-    const [after, afterFormulas] = await Promise.all([
-      getValues(SPREADSHEET_ID, a1(args.tab, rowRange)),
-      getValues(SPREADSHEET_ID, a1(args.tab, rowRange), "FORMULA"),
-    ]);
-    const afterRow = after[0] ?? [];
-    const afterNotesFormula = cellAt(afterFormulas[0] ?? [], ORDER_COL.notes);
-    const afterNotesIsFormula = afterNotesFormula.startsWith("=");
-    const problems: string[] = [];
-    if (!cellValuesMatch(args.order_qty, cellAt(afterRow, ORDER_COL.orderQty))) {
-      problems.push(tr("落貨數量", "order quantity"));
-    }
-    if (notesWrite !== null) {
-      if (notesWrite.startsWith("=")) {
-        if (afterNotesFormula !== notesWrite) problems.push(tr("備註", "notes"));
-      } else if (afterNotesIsFormula || !cellValuesMatch(notesWrite, cellAt(afterRow, ORDER_COL.notes))) {
-        problems.push(tr("備註", "notes"));
-      }
-    } else if (!afterNotesIsFormula) {
-      problems.push(tr("備註", "notes"));
-    }
-    if (!cellValuesMatch(args.received_qty, cellAt(afterRow, ORDER_COL.receivedQty))) {
-      problems.push(tr("實收數量", "received quantity"));
-    }
-    if (!cellValuesMatch(args.delivery_no, cellAt(afterRow, ORDER_COL.deliveryNo))) {
-      problems.push(tr("送貨單號", "delivery order number"));
-    }
-    if (problems.length > 0) {
+    // Same row, unchanged since the editor opened? The code alone is
+    // not enough: no-code rows all have a blank code (an empty row
+    // would match too), and one code can appear twice in a day.
+    const o = args.original;
+    const same =
+      cellAt(row, ORDER_COL.page) === o.page.trim() &&
+      cellAt(row, ORDER_COL.descText) === o.sheet_desc.trim() &&
+      cellAt(row, ORDER_COL.orderQty) === o.order_qty.trim() &&
+      cellAt(row, ORDER_COL.receivedQty) === o.received_qty.trim() &&
+      cellAt(row, ORDER_COL.deliveryNo) === o.delivery_no.trim() &&
+      shownNotes(liveNotesFormula, liveNotesText) === o.notes.trim();
+    if (!same) {
       throw new Error(
         tr(
-          `寫入之後核實唔到：${problems.join("、")}同啱啱寫入嘅唔一樣 — 請重新載入檢查 Sheet 再試。`,
-          `Couldn't verify after writing: ${problems.join(", ")} doesn't match what was just written — please reload, check the Sheet and try again.`,
+          "呢一行喺 Sheet 度已經變咗（有人改過，或者上面加咗／刪咗行）— 已停手冇寫，請重新載入再改。",
+          "This row has changed in the Sheet (someone edited it, or rows were added / removed above it) — nothing was written. Please reload and try again.",
         ),
       );
     }
+
+    const changed = (now: string, before: string) => now.trim() !== before.trim();
+    const writeF = changed(args.order_qty, o.order_qty);
+    const writeI = changed(args.received_qty, o.received_qty);
+    const writeJ = changed(args.delivery_no, o.delivery_no);
+
+    // Decide what lands in H 備註 — the formula is never destroyed
+    // silently:
+    // - typed text, changed → static value (an explicit user edit);
+    // - empty + restore flag → the canonical auto-marker formula
+    //   (skipped when the cell already holds a live formula; this also
+    //   repairs a marker an earlier version saved as plain text);
+    // - emptied otherwise → clear the cell (a live formula always
+    //   shows as empty, so it never counts as "emptied");
+    // - unchanged → leave the cell alone.
+    const notes = args.notes.trim();
+    let notesWrite: { formula: string } | { text: string } | null = null;
+    if (notes !== "") {
+      if (changed(notes, o.notes)) notesWrite = { text: notes };
+    } else if (args.notes_restore_formula) {
+      if (!liveNotesIsFormula) notesWrite = { formula: notesFormula(r) };
+    } else if (changed(notes, o.notes)) {
+      notesWrite = { text: "" };
+    }
+
+    const requests: unknown[] = [];
+    if (writeF) requests.push(setCell(found.sheetId, r, ORDER_COL.orderQty, qtyCell(args.order_qty)));
+    if (notesWrite) {
+      requests.push(
+        setCell(
+          found.sheetId,
+          r,
+          ORDER_COL.notes,
+          "formula" in notesWrite ? formulaCell(notesWrite.formula) : textCell(notesWrite.text),
+        ),
+      );
+    }
+    if (writeI) requests.push(setCell(found.sheetId, r, ORDER_COL.receivedQty, qtyCell(args.received_qty)));
+    if (writeJ) requests.push(setCell(found.sheetId, r, ORDER_COL.deliveryNo, textCell(args.delivery_no)));
+
+    let afterRow = row;
+    let afterNotesFormula = liveNotesFormula;
+    if (requests.length > 0) {
+      await writeOrFail(requests);
+
+      // Verify: re-read the row (formatted + formula view) and check
+      // every cell that was written.
+      const [after, afterFormulas] = await Promise.all([
+        getValues(SPREADSHEET_ID, a1(args.tab, rowRange)),
+        getValues(SPREADSHEET_ID, a1(args.tab, rowRange), "FORMULA"),
+      ]);
+      afterRow = after[0] ?? [];
+      afterNotesFormula = cellAt(afterFormulas[0] ?? [], ORDER_COL.notes);
+      const afterNotesIsFormula = isLiveFormula(afterNotesFormula, cellAt(afterRow, ORDER_COL.notes));
+      const problems: string[] = [];
+      if (writeF && !cellValuesMatch(args.order_qty, cellAt(afterRow, ORDER_COL.orderQty))) {
+        problems.push(tr("落貨數量", "order quantity"));
+      }
+      if (notesWrite) {
+        const ok =
+          "formula" in notesWrite
+            ? afterNotesIsFormula
+            : !afterNotesIsFormula && cellValuesMatch(notesWrite.text, cellAt(afterRow, ORDER_COL.notes));
+        if (!ok) problems.push(tr("備註", "notes"));
+      } else if (liveNotesIsFormula && !afterNotesIsFormula) {
+        problems.push(tr("備註", "notes"));
+      }
+      if (writeI && !cellValuesMatch(args.received_qty, cellAt(afterRow, ORDER_COL.receivedQty))) {
+        problems.push(tr("實收數量", "received quantity"));
+      }
+      if (writeJ && !cellValuesMatch(args.delivery_no, cellAt(afterRow, ORDER_COL.deliveryNo))) {
+        problems.push(tr("送貨單號", "delivery order number"));
+      }
+      if (problems.length > 0) {
+        throw new Error(
+          tr(
+            `寫入之後核實唔到：${problems.join("、")}同啱啱寫入嘅唔一樣 — 請重新載入檢查 Sheet 再試。`,
+            `Couldn't verify after writing: ${problems.join(", ")} doesn't match what was just written — please reload, check the Sheet and try again.`,
+          ),
+        );
+      }
+    }
+    const afterNotesText = cellAt(afterRow, ORDER_COL.notes);
     return {
       ok: true as const,
       row_number: r,
+      written: requests.length,
       order_qty: cellAt(afterRow, ORDER_COL.orderQty),
-      notes: afterNotesIsFormula ? "" : cleanNotes(cellAt(afterRow, ORDER_COL.notes)),
-      notes_is_formula: afterNotesIsFormula,
+      notes: shownNotes(afterNotesFormula, afterNotesText),
+      notes_is_formula: afterNotesFormula.startsWith("="),
       received_qty: cellAt(afterRow, ORDER_COL.receivedQty),
       delivery_no: cellAt(afterRow, ORDER_COL.deliveryNo),
     };

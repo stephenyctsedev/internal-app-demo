@@ -18,7 +18,7 @@
         { sheetId: 111, title: "2026-12-02", grid: [
           ["頁","貨品編號","中文名","英文名","包裝/規格","落貨數量","單位","備註","實收數量","送貨單號"],
           ["1","1212965","","","","2","Case","","",""],
-          ["1","9999999","","","","1","Case","","",""],
+          ["1","9999999","","","","1","Case","倉存冇呢隻","",""],
           ["2","1349040","","","","3","Case","","2","#99313"],
           ["","","肉卷盒9x9","","","3","個","","",""],
         ]},
@@ -51,6 +51,14 @@
       ],
     },
   };
+  // Formula cells, "<spreadsheetId>|<tab>|<row0>|<col0>" → formula text.
+  // The grid holds the computed value (the mock can't compute, so a
+  // formula written later shows as ""); get_values with
+  // valueRenderOption FORMULA returns the formula text instead.
+  const FX = {};
+  const fxKey = (id, tab, r, c) => `${id}|${tab}|${r}|${c}`;
+  FX[fxKey("DEMO_ORDERSLIP_SHEET_ID", "2026-12-02", 2, 7)] =
+    '=IF($B3="","",IF(ISNA(IFERROR(VLOOKUP(TEXT($B3,"0"),IMPORTRANGE("DEMO_WAREHOUSE_SHEET_ID","Sheet1!$A:$H"),1,FALSE),VLOOKUP($B3,IMPORTRANGE("DEMO_WAREHOUSE_SHEET_ID","Sheet1!$A:$H"),1,FALSE))),"倉存冇呢隻",""))';
   const log = [];
   const colNum = (s) => s.split("").reduce((a, c) => a * 26 + c.charCodeAt(0) - 64, 0);
   const parseRange = (r) => {
@@ -61,10 +69,11 @@
   const setCell = (g, r, c, v) => { while (g.length <= r) g.push([]); const row = g[r]; while (row.length <= c) row.push(""); row[c] = v; };
   const cv = (cd) => { const u = cd && cd.userEnteredValue; if (!u) return ""; if ("numberValue" in u) return String(u.numberValue); if ("boolValue" in u) return u.boolValue ? "TRUE" : "FALSE"; return u.stringValue ?? ""; };
   const tools = {
-    get_values: ({ spreadsheetId, range }) => {
+    get_values: ({ spreadsheetId, range, valueRenderOption }) => {
       const p = parseRange(range); const t = find(spreadsheetId, p.tab);
       if (!t) throw { code: "tool_error", message: "Unable to parse range: " + range };
-      let rows = t.grid.slice(p.r1, p.r2 + 1).map((r) => r.slice(p.c1, p.c2 + 1));
+      let rows = t.grid.slice(p.r1, p.r2 + 1).map((r, i) => r.slice(p.c1, p.c2 + 1).map((v, j) =>
+        valueRenderOption === "FORMULA" ? (FX[fxKey(spreadsheetId, t.title, p.r1 + i, p.c1 + j)] ?? v) : v));
       rows = rows.map((r) => { const x = r.slice(); while (x.length && x[x.length - 1] === "") x.pop(); return x; });
       while (rows.length && rows[rows.length - 1].length === 0) rows.pop();
       return { range, values: rows };
@@ -75,7 +84,12 @@
       for (const rq of requests) {
         if (rq.updateCells) {
           const { start, rows } = rq.updateCells; const t = byId(start.sheetId);
-          rows.forEach((row, i) => row.values.forEach((cd, j) => setCell(t.grid, start.rowIndex + i, start.columnIndex + j, cv(cd))));
+          rows.forEach((row, i) => row.values.forEach((cd, j) => {
+            const r = start.rowIndex + i, c = start.columnIndex + j, k = fxKey(spreadsheetId, t.title, r, c);
+            const f = cd?.userEnteredValue?.formulaValue;
+            if (typeof f === "string") { FX[k] = f; setCell(t.grid, r, c, ""); }
+            else { delete FX[k]; setCell(t.grid, r, c, cv(cd)); }
+          }));
         } else if (rq.appendCells) {
           const t = byId(rq.appendCells.sheetId);
           let last = t.grid.length; while (last > 0 && t.grid[last - 1].every((x) => x === "")) last--;
@@ -91,7 +105,7 @@
       return { content: { spreadsheetId, replies: requests.map(() => ({})) } };
     },
   };
-  window.__ss = SS; window.__log = log;
+  window.__ss = SS; window.__log = log; window.__fx = FX;
   window.claude = { use: async (name) => name !== "mcp" ? null : ({
     callTool: async (server, tool, input) => {
       await new Promise((r) => setTimeout(r, window.__lat ?? 30));

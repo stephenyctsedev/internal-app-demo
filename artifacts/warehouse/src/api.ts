@@ -189,6 +189,10 @@ function numCell(row: string[] | undefined, idx: number): number | null {
 /** Quantities are written without float noise (0.1 + 0.2 → 0.3). */
 const clean = (n: number) => Math.round(n * 1e6) / 1e6;
 
+/** How much 「已補好 −1」 takes out: 1 unit, or the whole remainder when
+ *  only a fraction is left (0 < qty < 1 → goes to 0). 0 means nothing to take. */
+export const refillTakeAmount = (qty: number) => (qty >= 1 ? 1 : qty > 0 ? clean(qty) : 0);
+
 function assertLayout(headerRow: string[] | undefined): void {
   const a1v = (headerRow?.[COL.stockCode] ?? "").trim();
   if (a1v !== "貨品編號") {
@@ -594,12 +598,15 @@ export const api = {
 
   /** 「已補好 −1」(user, 2026-12-01): clears the refill mark AND takes one
    *  unit out of stock (the unit moved onto the shelf), with an "out"
-   *  movement row — all in ONE batchUpdate so the two never half-apply. */
+   *  movement row — all in ONE batchUpdate so the two never half-apply.
+   *  With only a fraction left (e.g. 0.5) the whole remainder is taken, so
+   *  the item lands on 0 (user, 2026-12-03). */
   async refillTakeOne(args: { stockCode: string }) {
     const ctx = await loadCtx({ movements: true });
     const item = findByKey(ctx.items, args.stockCode);
-    const next = clean(item.quantity - 1);
-    if (next < 0) throw new Error(tr("存量唔可以少過 0", "Stock can't go below 0"));
+    const take = refillTakeAmount(item.quantity);
+    if (take <= 0) throw new Error(tr("存量係 0，冇貨可以扣", "Stock is 0 — nothing to take out"));
+    const next = clean(item.quantity - take);
     const now = new Date().toISOString();
     await batchUpdate(SPREADSHEET_ID, [
       ...rowEdits(ctx.itemsSheetId, item.rowNumber, [
@@ -608,11 +615,11 @@ export const api = {
         [COL.shelfStatus, SHELF_TO_SHEET.ok],
       ]),
       appendRows(ctx.movementsSheetId!, [
-        [ctx.maxMovementId + 1, now, item.stockCode, itemDisplayName(item), -1, "out", "補貨架"],
+        [ctx.maxMovementId + 1, now, item.stockCode, itemDisplayName(item), -take, "out", "補貨架"],
       ]),
       ...statusRequests(ctx, ctx.items.length),
     ]);
-    return { ok: true as const, quantity: next };
+    return { ok: true as const, quantity: next, taken: take };
   },
 
   async addItem(args: {
@@ -822,8 +829,9 @@ export const api = {
   /** Bulk 「已補好 −1」: for every selected item that is currently marked
    *  補貨架 in the Sheet, clear the mark, take 1 out and append an "out"
    *  movement — one batchUpdate. Selected items without the mark are left
-   *  alone (reported back as `skipped`). If any marked item has 0 in stock,
-   *  nothing in the batch is written. */
+   *  alone (reported back as `skipped`). An item with only a fraction left
+   *  (0 < qty < 1) has the whole remainder taken, i.e. goes to 0 (counted in
+   *  `partial`). If any marked item has 0 in stock, nothing is written. */
   async bulkRefillTakeOne(args: { stockCodes: string[] }) {
     const ctx = await loadCtx({ movements: true });
     const selected = resolveSelected(ctx.items, [...new Set(args.stockCodes)]);
@@ -836,33 +844,36 @@ export const api = {
         ),
       );
     }
-    const empty = marked.filter((it) => it.quantity < 1);
+    const empty = marked.filter((it) => refillTakeAmount(it.quantity) <= 0);
     if (empty.length > 0) {
       const names = empty.map((it) => it.nameZh || it.nameEn).join(tr("、", ", "));
       throw new Error(
         tr(
-          `「${names}」存量唔夠 1 件，唔可以 −1 —成批冇改到，請先處理呢啲貨（例如淨係撳「已補好」）再試`,
-          `"${names}" has less than 1 in stock, so it can't go −1 — nothing in the batch was changed. Deal with these first (e.g. use plain "Refilled") and try again.`,
+          `「${names}」存量係 0，冇貨可以扣 —成批冇改到，請先處理呢啲貨（例如淨係撳「已補好」）再試`,
+          `"${names}" has 0 in stock, so there's nothing to take out — nothing in the batch was changed. Deal with these first (e.g. use plain "Refilled") and try again.`,
         ),
       );
     }
     const now = new Date().toISOString();
     const requests: unknown[] = [];
     const movementRows: Cell[][] = [];
+    let partial = 0;
     marked.forEach((it, i) => {
+      const take = refillTakeAmount(it.quantity);
+      if (take < 1) partial += 1;
       requests.push(
         ...rowEdits(ctx.itemsSheetId, it.rowNumber, [
-          [COL.quantity, clean(it.quantity - 1)],
+          [COL.quantity, clean(it.quantity - take)],
           [COL.updatedAt, now],
           [COL.shelfStatus, SHELF_TO_SHEET.ok],
         ]),
       );
-      movementRows.push([ctx.maxMovementId + 1 + i, now, it.stockCode, itemDisplayName(it), -1, "out", "補貨架"]);
+      movementRows.push([ctx.maxMovementId + 1 + i, now, it.stockCode, itemDisplayName(it), -take, "out", "補貨架"]);
     });
     requests.push(appendRows(ctx.movementsSheetId!, movementRows));
     requests.push(...statusRequests(ctx, ctx.items.length));
     await batchUpdate(SPREADSHEET_ID, requests);
-    return { ok: true as const, updated: marked.length, skipped: selected.length - marked.length };
+    return { ok: true as const, updated: marked.length, skipped: selected.length - marked.length, partial };
   },
 
   /** Deletes the selected rows (bottom-up, in one batch). Past movements

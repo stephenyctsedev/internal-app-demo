@@ -1,6 +1,6 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type Item, type Movement, type Unit, type Storage, type ShelfStatus } from "./api";
+import { api, refillTakeAmount, type Item, type Movement, type Unit, type Storage, type ShelfStatus } from "./api";
 import { BarcodeScanner } from "./BarcodeScanner";
 import { LangToggle, locale, t, useDocTitle, useLang } from "../../shared/i18n";
 import { readOnly } from "../../shared/access";
@@ -49,7 +49,7 @@ const unitOptions = () => (
 );
 
 type StorageFilter = "all" | Storage;
-type StatusFilter = "all" | "out" | "low" | "tmp" | "shelf";
+type StatusFilter = "all" | "low" | "tmp" | "shelf";
 
 const storageFilters = (): Array<{ key: StorageFilter; label: string }> => [
   { key: "all", label: t("全部位置", "All locations") },
@@ -61,7 +61,6 @@ const storageFilters = (): Array<{ key: StorageFilter; label: string }> => [
 
 const statusFilters = (): Array<{ key: StatusFilter; label: string }> => [
   { key: "all", label: t("全部狀態", "All statuses") },
-  { key: "out", label: t("缺貨", "Out of stock") },
   { key: "low", label: t("低存量", "Low stock") },
   { key: "shelf", label: t("補貨架", "Refill shelf") },
   { key: "tmp", label: t("待補編號", "Needs code") },
@@ -73,10 +72,13 @@ function isTmpKey(code: string) {
   return code.startsWith("TMP-");
 }
 
+// No 缺貨 filter / badge (user, 2026-12-03): the whole shop's catalogue is
+// kept here, and most items are never stocked in the warehouse, so 0 is
+// their normal state, not "out of stock". Items that matter carry a 低存量
+// threshold instead.
 function isLow(item: Item) {
   // Quantity 0 counts as low too: an item at 0 is below any threshold the
-  // user set (e.g. 水雲 at 0 Case with threshold 2 must appear under the
-  // 低存量 filter, not only under 缺貨).
+  // user set (e.g. 水雲 at 0 Case with threshold 2 must appear under 低存量).
   return item.low_stock != null && item.quantity <= item.low_stock;
 }
 
@@ -245,10 +247,14 @@ export function App() {
   // in a single write, with an "out" movement row.
   const refillTakeOne = useMutation({
     mutationFn: async (args: { stockCode: string }) => await api.refillTakeOne({ stockCode: args.stockCode }),
-    onSuccess: () => {
+    onSuccess: (res) => {
       invalidate();
       setNotice("");
-      setInfo(t("已補好，已清標記，存量 −1。", "Shelf refilled, mark cleared, stock −1."));
+      setInfo(
+        res.taken < 1
+          ? t(`已補好，已清標記，剩低嘅 ${fmtQty(res.taken)} 全部扣晒，存量 0。`, `Shelf refilled, mark cleared, the remaining ${fmtQty(res.taken)} taken out — stock is now 0.`)
+          : t("已補好，已清標記，存量 −1。", "Shelf refilled, mark cleared, stock −1."),
+      );
     },
     onError: fail,
   });
@@ -261,7 +267,6 @@ export function App() {
     let boxes = 0;
     let kg = 0;
     let pieces = 0;
-    let out = 0;
     let low = 0;
     let tmp = 0;
     let refill = 0;
@@ -271,12 +276,11 @@ export function App() {
       else if (it.unit === "Box") boxes += it.quantity;
       else if (it.unit === "KG") kg += it.quantity;
       else pieces += it.quantity;
-      if (it.quantity === 0) out += 1;
       if (isLow(it)) low += 1;
       if (isTmpKey(it.stock_code)) tmp += 1;
       if (it.shelf_status !== "ok") refill += 1;
     }
-    return { count: items.length, cases, packs, boxes, kg, pieces, out, low, tmp, refill };
+    return { count: items.length, cases, packs, boxes, kg, pieces, low, tmp, refill };
   }, [items]);
 
   const visible = useMemo(() => {
@@ -284,9 +288,8 @@ export function App() {
     const cq = codeSearch.trim().toLowerCase();
     return items.filter((it) => {
       // Two filters combine (AND): storage location + stock status.
-      // e.g. 冷凍 1F + 缺貨 shows only 1F items that are out of stock.
+      // e.g. 冷凍 1F + 低存量 shows only 1F items that are low.
       if (storageFilter !== "all" && it.storage !== storageFilter) return false;
-      if (statusFilter === "out" && it.quantity !== 0) return false;
       if (statusFilter === "low" && !isLow(it)) return false;
       if (statusFilter === "shelf" && it.shelf_status === "ok") return false;
       if (statusFilter === "tmp" && !isTmpKey(it.stock_code)) return false;
@@ -383,12 +386,11 @@ export function App() {
             <Stat label={t("總盒數 Box", "Total Box")} value={stats.boxes} text={fmtQty(stats.boxes)} bordered />
             <Stat label={t("總重量 KG", "Total KG")} value={stats.kg} text={fmtQty(stats.kg)} bordered />
             <div className="border-l border-[var(--border)] px-3 py-3">
-              <p className={`num text-2xl font-semibold ${stats.out > 0 ? "text-[var(--bad)]" : ""}`}>
-                {stats.out}
+              <p className={`num text-2xl font-semibold ${stats.low > 0 ? "text-[var(--bad)]" : ""}`}>
+                {stats.low}
               </p>
               <p className="text-xs text-[var(--dim)]">
-                {t("缺貨", "Out of stock")}
-                {stats.low > 0 ? t(` · ${stats.low} 項低存量`, ` · ${stats.low} low`) : ""}
+                {t("低存量", "Low stock")}
                 {stats.refill > 0 ? t(` · ${stats.refill} 項補貨架`, ` · ${stats.refill} refill shelf`) : ""}
                 {stats.tmp > 0 ? t(` · ${stats.tmp} 項待補編號`, ` · ${stats.tmp} need code`) : ""}
               </p>
@@ -769,7 +771,7 @@ export function App() {
               type="button"
               disabled={bulkShelf.isPending || bulkRefillTakeOne.isPending}
               onClick={() => bulkRefillTakeOne.mutate()}
-              aria-label={t("標記已補好，同時每項存量減 1（淨係有補貨架標記嘅貨）", "Mark refilled and take 1 from each (only items marked for refill)")}
+              aria-label={t("標記已補好，同時每項存量減 1，唔夠 1 就扣晒（淨係有補貨架標記嘅貨）", "Mark refilled and take 1 from each, or the whole remainder if less than 1 (only items marked for refill)")}
               className="rounded-[var(--radius)] border border-[var(--good)] px-3 py-2 text-sm font-medium text-[var(--good)] disabled:opacity-50"
             >
               {t("已補好 −1", "Refilled −1")}
@@ -875,11 +877,17 @@ function Stat({ label, text, bordered }: { label: string; value?: number; text: 
 }
 
 /** Result line for bulk 已補好 −1 (sticky bar + bulk dialog). */
-function bulkRefillTakeOneMsg(res: { updated: number; skipped: number }): string {
-  const base = t(
+function bulkRefillTakeOneMsg(res: { updated: number; skipped: number; partial: number }): string {
+  let base = t(
     `已補好 −1：${res.updated} 項貨品清咗補貨架標記，每項存量減 1。`,
     `Refilled −1: cleared the refill mark on ${res.updated} item(s) and took 1 from each.`,
   );
+  if (res.partial > 0) {
+    base += t(
+      `其中 ${res.partial} 項本身唔夠 1，剩低幾多就扣幾多，變咗 0。`,
+      ` ${res.partial} of them had less than 1 left, so the whole remainder was taken (now 0).`,
+    );
+  }
   if (res.skipped === 0) return base;
   return base + t(
     `另外 ${res.skipped} 項本身冇補貨架標記，冇郁。`,
@@ -918,9 +926,10 @@ function ItemCard({
   selected: boolean;
   onToggleSelect: () => void;
 }) {
-  const out = item.quantity === 0;
   const low = isLow(item);
   const displayName = item.name_zh || item.name_en;
+  // 1, or the whole remainder when only a fraction is left (e.g. −0.5).
+  const takeOne = refillTakeAmount(item.quantity) || 1;
   return (
     <li className={`px-3 py-2 ${selectMode && selected ? "bg-[var(--surface-alt)]" : ""}`}>
       {/* Line 1: name + status badges */}
@@ -952,9 +961,6 @@ function ItemCard({
           </span>
           {item.shelf_status === "need_refill" && (
             <span className="rounded bg-[var(--accent)] px-1.5 py-0.5 text-xs font-semibold text-[var(--accent-ink)]">{t("補貨架", "Refill shelf")}</span>
-          )}
-          {out && (
-            <span className="rounded bg-[var(--bad)] px-1.5 py-0.5 text-xs font-semibold text-[var(--bad-ink)]">{t("缺貨", "Out of stock")}</span>
           )}
           {low && (
             <span className="rounded bg-[var(--accent)] px-1.5 py-0.5 text-xs font-semibold text-[var(--accent-ink)]">{t("低存量", "Low stock")}</span>
@@ -1036,10 +1042,10 @@ function ItemCard({
             type="button"
             disabled={shelfBusy || busy || item.quantity <= 0}
             onClick={onRefillTakeOne}
-            aria-label={t(`標記 ${displayName} 已補好，同時存量減 1（寫一行出貨記錄）`, `Mark ${displayName} as refilled and take 1 out of stock (records a stock-out)`)}
+            aria-label={t(`標記 ${displayName} 已補好，同時存量減 ${fmtQty(takeOne)}（寫一行出貨記錄）`, `Mark ${displayName} as refilled and take ${fmtQty(takeOne)} out of stock (records a stock-out)`)}
             className="num rounded-md border border-[var(--good)] px-2 py-1 text-xs font-medium text-[var(--good)] disabled:opacity-35"
           >
-            {t("已補好 −1", "Refilled −1")}
+            {t(`已補好 −${fmtQty(takeOne)}`, `Refilled −${fmtQty(takeOne)}`)}
           </button>
           </>
         )}
@@ -1272,8 +1278,8 @@ function BulkOpsDialog({
           <p className="text-sm font-semibold">{t("貨架狀態", "Shelf status")}</p>
           <p className="mt-0.5 text-xs text-[var(--dim)]">
             {t(
-              "「標記補貨架」同「標記已補好」淨係轉換貨架狀態，唔會改數量。「已補好 −1」會清標記，同時每項存量減 1、寫出貨記錄（淨係郁有補貨架標記嘅貨）。",
-              "\"Mark refill shelf\" and \"Mark refilled\" only change the shelf status, not the quantity. \"Refilled −1\" clears the mark and also takes 1 from each item with a stock-out record (only items marked for refill).",
+              "「標記補貨架」同「標記已補好」淨係轉換貨架狀態，唔會改數量。「已補好 −1」會清標記，同時每項存量減 1（唔夠 1 就扣晒變 0）、寫出貨記錄（淨係郁有補貨架標記嘅貨）。",
+              "\"Mark refill shelf\" and \"Mark refilled\" only change the shelf status, not the quantity. \"Refilled −1\" clears the mark and also takes 1 from each item (or the whole remainder if less than 1 is left) with a stock-out record (only items marked for refill).",
             )}
           </p>
           <div className="mt-2 flex gap-2">

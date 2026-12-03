@@ -13,7 +13,8 @@
 // enforced by /api/sheets; old ☐ cells upgraded to the 閱讀／寫入 dropdown;
 // the owner's 管理 page (/?admin=…): pick apps → invite link, 1-use /
 // expiring links, stopping links, old fixed 設定 codes still honoured; its
-// 批准 tab: 閱讀／寫入 per app, approve / disable / delete devices and people.
+// 批准 tab: 閱讀／寫入 per app, approve / disable / delete devices and people;
+// 免 Passkey (鑰匙 H): that person's key alone opens their apps on any device.
 import { readFileSync } from "node:fs";
 import { generateKeyPairSync, createVerify } from "node:crypto";
 import vm from "node:vm";
@@ -118,7 +119,7 @@ let r, text;
 // --- setup + gate -----------------------------------------------------------------
 r = await get("?invite=wrong");
 check("wrong invite → dead page", r.status === 404 && isDead(await r.text()));
-check("first use created 鑰匙 / 裝置 / 邀請 / 設定", tab("鑰匙")?.grid[0].join("|") === "名|倉庫|團購|申請|申請時間|Key 指紋|落貨" &&
+check("first use created 鑰匙 / 裝置 / 邀請 / 設定", tab("鑰匙")?.grid[0].join("|") === "名|倉庫|團購|申請|申請時間|Key 指紋|落貨|免 Passkey" &&
   tab("裝置")?.grid[0].join("|") === "名|批准|裝置|登記時間|Key 指紋|Passkey ID|算法|公鑰" &&
   tab("邀請")?.grid[0].join("|") === "邀請碼|倉庫|團購|畀邊個|建立時間|到期|可用次數|已用|落貨" && !!tab("設定"));
 check("original tab left alone", win.__ss[ACCESS].tabs[0].title === "工作表1");
@@ -258,8 +259,8 @@ check("key page: asks to register this device; 倉庫 等緊批准; no 開啟", 
   /倉庫存貨\s*等緊批准/.test(body) && !body.includes("團購") && (await page.locator("#unlock").count()) === 0 && (await page.locator("a.btn").count()) === 0, body.replace(/\s+/g, " "));
 await page.screenshot({ path: new URL("web_key_register.png", import.meta.url).pathname });
 const amRow = tab("鑰匙").grid[1];
-check("鑰匙 row: all three apps blank, 申請=倉庫, fingerprint only", amRow[0] === "阿明 <b>" && amRow[1] === "" && amRow[2] === "" && amRow[3] === "倉庫" &&
-  amRow[5] === sha(myKey) && amRow[6] === "" && !JSON.stringify(win.__ss[ACCESS]).includes(myKey), JSON.stringify(amRow));
+check("鑰匙 row: all three apps blank, 申請=倉庫, fingerprint only, 免 Passkey ☐", amRow[0] === "阿明 <b>" && amRow[1] === "" && amRow[2] === "" && amRow[3] === "倉庫" &&
+  amRow[5] === sha(myKey) && amRow[6] === "" && amRow[7] === "FALSE" && !JSON.stringify(win.__ss[ACCESS]).includes(myKey), JSON.stringify(amRow));
 check("owner emailed on applying: 新申請 with the apps + the link's note", emails.length === 1 && emails[0].subject.includes("阿明") && emails[0].subject.includes("新申請：倉庫") &&
   emails[0].text.includes("未登記裝置") && emails[0].text.includes("邀請連結備註：阿明") && emails[0].text.includes(ACCESS), emails[0]?.subject);
 check("1-use link: counted, then dead", tab("邀請").grid.find((x) => x[0] === inv.stock)?.[7] === "1" && (await get(`?invite=${inv.stock}`)).status === 404);
@@ -281,11 +282,12 @@ await page.click("#enroll");
 await page.waitForSelector("text=呢部裝置等緊批准", { timeout: 15000 });
 await page.screenshot({ path: new URL("web_key_pending.png", import.meta.url).pathname });
 {
-  const cells = accessWrites.findLast((w) => w.requests?.[0]?.appendCells?.rows?.[0]?.values?.length === 7)?.requests[0].appendCells.rows[0].values ?? [];
+  const cells = accessWrites.findLast((w) => w.requests?.[0]?.appendCells?.sheetId === tab("鑰匙").sheetId)?.requests[0].appendCells.rows[0].values ?? [];
   const dv = cells[1]?.dataValidation;
   check("new 鑰匙 row: 倉庫 / 團購 / 落貨 are 閱讀／寫入 dropdowns", dv?.condition?.type === "ONE_OF_LIST" && dv.strict &&
     dv.condition.values.map((v) => v.userEnteredValue).join("|") === "閱讀|寫入" && JSON.stringify(cells[2]?.dataValidation) === JSON.stringify(dv) &&
-    JSON.stringify(cells[6]?.dataValidation) === JSON.stringify(dv), JSON.stringify(cells[1]));
+    JSON.stringify(cells[6]?.dataValidation) === JSON.stringify(dv) && cells[7]?.dataValidation?.condition?.type === "BOOLEAN" &&
+    cells[7]?.userEnteredValue?.boolValue === false, JSON.stringify(cells[1]));
 }
 const devA = tab("裝置").grid[1];
 check("裝置 row: unticked, label, fingerprint, passkey id, ES256 public key", devA?.[0] === "阿明 <b>" && devA[1] === "FALSE" && devA[2] === "Linux · Chrome" &&
@@ -820,6 +822,99 @@ check("admin-list: rows + states", r.status === 200 && j.invites.length === 1 &&
   check("刪除呢個人 → 鑰匙 row gone, key page dead", !keyRow() && tab("鑰匙").grid.length === keys - 1 && (await get(`?key=${qk}`)).status === 404);
   await Q.ctx.close();
   await accessReq({ action: "admin-revoke", admin, code: qInvite });
+  await P.click("#tabInvites"); // the checks below are on the 邀請連結 tab
+}
+
+// --- 免 Passkey: one person's key opens their apps on any device, no passkey -----
+{
+  const sInvite = await mkInvite(["stock"]);
+  r = await accessReq({ action: "register", invite: sInvite, name: "阿珊" });
+  const sKey = (await r.json()).key;
+  const sk = encodeURIComponent(sKey);
+  const sId = sha(sKey);
+  const keyRow = () => tab("鑰匙").grid.find((x) => x[5] === sId);
+  const stockGet = (headers = {}) => sheetsReq({ "x-app-key": sKey, ...headers }, { app: "stock", tool: "get_spreadsheet", input: { spreadsheetId: WH } });
+  await accessReq({ action: "admin-set-level", admin, user: sId, app: "stock", level: "read" });
+  r = await get(`?app=stock&key=${sk}`);
+  check("免 Passkey off (default): 閱讀 set but no device → key page asks to register, api 401",
+    (await r.text()).includes("登記呢部裝置") && (await stockGet()).status === 401 && keyRow()[7] === "FALSE");
+  r = await accessReq({ action: "admin-no-passkey", admin: "wrong".repeat(5), user: sId, on: true });
+  check("admin-no-passkey with wrong 管理碼 → 404, nothing written", r.status === 404 && keyRow()[7] === "FALSE");
+  r = await accessReq({ action: "admin-no-passkey", admin, user: "0".repeat(64), on: true });
+  check("admin-no-passkey: unknown person → 404", r.status === 404);
+  // the owner turns it on from the 批准 tab (confirm() accepted)
+  const P = O.page;
+  await P.goto(`${base}/?admin=${admin}#people`);
+  await P.reload();
+  const card = P.locator(`.person[data-id="${sId}"]`);
+  await card.waitFor();
+  check("批准 tab: 免 Passkey off by default, no warning box", (await card.locator('button[data-np="0"]').getAttribute("aria-pressed")) === "true" &&
+    (await P.locator("#npBox").isHidden()) && (await card.locator(".pill.warn").count()) === 0);
+  let n = accessWrites.length;
+  await card.locator("summary").click();
+  await card.locator('button[data-np="1"]').click();
+  await P.waitForFunction((id) => document.querySelector(`.person[data-id="${id}"] button[data-np="1"]`)?.classList.contains("on"), sId);
+  const w = accessWrites.slice(n).flatMap((x) => x.requests);
+  check("免 Passkey on → 鑰匙 H ☑ (checkbox cell), one write", keyRow()[7] === "TRUE" && w.length === 1 &&
+    w[0].updateCells?.start?.columnIndex === 7 && w[0].updateCells.rows[0].values[0].dataValidation?.condition?.type === "BOOLEAN", JSON.stringify(keyRow()));
+  check("批准 tab: red 免 Passkey tag on the row + listed in the warning box", (await card.locator(".pill.warn").count()) === 1 &&
+    (await P.innerText("#npBox")).includes("免 Passkey（1 人）") && (await P.innerText("#npBox")).includes("阿珊") &&
+    (await card.innerText()).includes("免 Passkey：唔使登記裝置"));
+  await P.screenshot({ path: new URL("web_admin_no_passkey.png", import.meta.url).pathname, fullPage: true });
+  r = await get(`?app=stock&key=${sk}`);
+  check("免 Passkey: app opens with no cookie at all, told 閱讀", r.status === 200 && (await r.text()) === withLevel(PAGES.stock, "read"));
+  check("免 Passkey: stock api ok without any cookie", (await stockGet()).status === 200);
+  r = await sheetsReq({ "x-app-key": sKey }, { app: "stock", tool: "update_spreadsheet", input: { spreadsheetId: WH, requests: [] } });
+  check("免 Passkey: 閱讀 still enforced (write → 403)", r.status === 403 && (await r.json()).error.code === "read_only");
+  r = await sheetsReq({ "x-app-key": sKey }, { app: "groupbuy", tool: "get_spreadsheet", input: { spreadsheetId: GB } });
+  check("免 Passkey: an app not set (團購) stays closed", r.status === 401);
+  r = await accessReq({ action: "status", key: sKey });
+  check("免 Passkey: status says device approved", (await r.json()).device === "approved");
+  r = await get(`?app=stock&key=wrong${sk}`);
+  check("免 Passkey: a wrong key is still the dead page", r.status === 404);
+  {
+    const S = await device(); // any browser, no passkey registered
+    await S.page.goto(`${base}/?key=${sk}`);
+    const body = await S.page.innerText("body");
+    check("免 Passkey key page: 開啟 倉庫, no register / unlock, warns not to share", (await S.page.locator("a.btn.stock").count()) === 1 &&
+      !body.includes("登記呢部裝置") && (await S.page.locator("#unlock").count()) === 0 && body.includes("千祈唔好畀其他人"), body.replace(/\s+/g, " "));
+    await S.page.click("a.btn.stock");
+    await S.page.waitForSelector("text=春卷皮", { timeout: 15000 });
+    check("免 Passkey: stock app loads its data in the browser", (await S.page.locator("text=只可閱讀").count()) === 1);
+    await S.ctx.close();
+  }
+  const emailsBefore = emails.length;
+  r = await accessReq({ action: "admin-people", admin });
+  j = await r.json();
+  check("admin-people: noPasskey true for 阿珊 only; no email sent", j.people.find((p) => p.id === sId)?.noPasskey === true &&
+    j.people.filter((p) => p.noPasskey).length === 1 && emails.length === emailsBefore);
+  // off again from the page → passkey needed again at once
+  await card.locator('button[data-np="0"]').click();
+  await P.waitForFunction((id) => document.querySelector(`.person[data-id="${id}"] button[data-np="0"]`)?.classList.contains("on"), sId);
+  check("免 Passkey off → 鑰匙 H ☐, api 401 again, warning box gone", keyRow()[7] === "FALSE" && (await stockGet()).status === 401 &&
+    (await P.locator("#npBox").isHidden()));
+  // ticked by hand in the Sheet works the same
+  tab("鑰匙").grid.find((x) => x[5] === sId)[7] = "TRUE";
+  forgetCache();
+  check("免 Passkey ticked by hand in 鑰匙 H → api ok", (await stockGet()).status === 200);
+  // a 鑰匙簿 from before 免 Passkey: H1 header empty → filled once, nothing else touched
+  tab("鑰匙").grid[0][7] = "";
+  forgetCache();
+  n = accessWrites.length;
+  await accessReq({ action: "status", key: sKey });
+  const hw = accessWrites.slice(n).flatMap((x) => x.requests);
+  check("old 鑰匙簿: 免 Passkey header added to H1 only", tab("鑰匙").grid[0][7] === "免 Passkey" && hw.length === 1 &&
+    hw[0].updateCells?.start?.rowIndex === 0 && hw[0].updateCells.start.columnIndex === 7, JSON.stringify(hw));
+  tab("鑰匙").grid[0][7] = "我嘅備註";
+  forgetCache();
+  n = accessWrites.length;
+  await accessReq({ action: "status", key: sKey });
+  check("…but an H1 the owner already used is left alone", tab("鑰匙").grid[0][7] === "我嘅備註" && accessWrites.length === n);
+  tab("鑰匙").grid[0][7] = "免 Passkey";
+  forgetCache();
+  await accessReq({ action: "admin-remove-person", admin, user: sId });
+  await accessReq({ action: "admin-revoke", admin, code: sInvite });
+  check("(阿珊 removed: key dead)", !keyRow() && (await get(`?key=${sk}`)).status === 404);
   await P.click("#tabInvites"); // the checks below are on the 邀請連結 tab
 }
 

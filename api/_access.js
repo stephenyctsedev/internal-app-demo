@@ -3,13 +3,17 @@
 // Sheet = env ACCESS_SHEET_ID, shared only with the owner + the service
 // account. Four tabs (created on first use if missing):
 //   鑰匙  A 名 · B 倉庫 ▾ · C 團購 ▾ · D 申請 · E 申請時間 · F Key 指紋 · G 落貨 ▾
-//         (B / C / G: blank = no access · 閱讀 = read only · 寫入 = read + write)
+//         · H 免 Passkey ☐
+//         (B / C / G: blank = no access · 閱讀 = read only · 寫入 = read + write;
+//          H ticked = this person's key opens the apps on ANY device, no
+//          passkey — see accessLevel. Blank / old rows = passkey as usual.)
 //   裝置  A 名 · B 批准 ☐ · C 裝置 · D 登記時間 · E Key 指紋 · F Passkey ID · G 算法 · H 公鑰
 //   邀請  one row per invite link, made on the 管理 page (/?admin=…):
 //         A 邀請碼 · B 倉庫 ☐ · C 團購 ☐ · D 畀邊個 · E 建立時間 · F 到期
 //         · G 可用次數 (blank = no limit) · H 已用 · I 落貨 ☐. Delete the row = link dead.
-//   The 落貨 column was added at the END of each tab (G / I) so no
-//   existing column ever moved; old rows read blank there = no access.
+//   The 落貨 column was added at the END of each tab (G / I), and 免 Passkey
+//   after it (鑰匙 H), so no existing column ever moved; old rows read
+//   blank there = no access / passkey needed.
 //   設定  A label · B value, found by the label in column A:
 //         管理碼 → the 管理 page's code (blank = page closed). Sheets from
 //         before the 管理 page also have 倉庫邀請碼 / 團購邀請碼 /
@@ -28,6 +32,9 @@
 // (Face ID / fingerprint / screen lock), gets a row in 裝置, and only works
 // once the owner ticks that row. A shared link therefore only lets someone
 // *ask* for a device, which emails the owner (as does a new key).
+// Exception: a person whose 免 Passkey (鑰匙 H) is ticked needs no device at
+// all — their key alone opens what B / C / G allow, so their link must not
+// be passed on. Meant for the odd person who can't use passkeys.
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { APPS, HttpError, sheetsApi } from "./_lib.js";
 import { ALGS, cookieName, readCookie, sessionCred } from "./_passkey.js";
@@ -50,8 +57,9 @@ export const LEGACY_INVITES = [
   { label: `${APPS.groupbuy.label}邀請碼`, apps: ["groupbuy"] },
   { label: `${APPS.stock.label}＋${APPS.groupbuy.label}邀請碼`, apps: ["stock", "groupbuy"] },
 ];
-const HEADER = ["名", APPS.stock.label, APPS.groupbuy.label, "申請", "申請時間", "Key 指紋", APPS.orderslip.label];
-const COL = { stock: 1, groupbuy: 2, requested: 3, orderslip: 6 }; // 0-based column of each field
+export const NO_PASSKEY_LABEL = "免 Passkey";
+const HEADER = ["名", APPS.stock.label, APPS.groupbuy.label, "申請", "申請時間", "Key 指紋", APPS.orderslip.label, NO_PASSKEY_LABEL];
+const COL = { stock: 1, groupbuy: 2, requested: 3, orderslip: 6, noPasskey: 7 }; // 0-based column of each field
 /** 0-based columns of the 邀請 tab's app checkboxes (落貨 sits at the end, col I). */
 const INVITE_COL = { stock: 1, groupbuy: 2, orderslip: 8 };
 const MAX_ROWS = 2000;
@@ -119,6 +127,7 @@ function parse(rows, deviceRows, settingRows, inviteRows, keyHeader = [], invite
       level: { stock: levelOf(r[COL.stock]), groupbuy: levelOf(r[COL.groupbuy]), orderslip: levelOf(r[COL.orderslip]) },
       ok: { stock: !!levelOf(r[COL.stock]), groupbuy: !!levelOf(r[COL.groupbuy]), orderslip: !!levelOf(r[COL.orderslip]) },
       requested: { stock: req.includes(APPS.stock.label), groupbuy: req.includes(APPS.groupbuy.label), orderslip: req.includes(APPS.orderslip.label) },
+      noPasskey: ticked(r[COL.noPasskey]),
     });
   });
   const devices = [];
@@ -177,10 +186,10 @@ function parse(rows, deviceRows, settingRows, inviteRows, keyHeader = [], invite
  *  against the service account's read quota (60 / minute, shared with
  *  both apps), so one read here instead of four. */
 async function readRaw(id) {
-  // 鑰匙 / 邀請 are read from row 1 so the 落貨 header (added at the
-  // end, see ensureOrderSlipHeaders) can be checked as well.
+  // 鑰匙 / 邀請 are read from row 1 so the 落貨 / 免 Passkey headers
+  // (added at the end, see ensureNewHeaders) can be checked as well.
   const ranges = [
-    `${quoted(KEYS_TAB)}!A1:G${MAX_ROWS}`,
+    `${quoted(KEYS_TAB)}!A1:H${MAX_ROWS}`,
     `${quoted(DEVICES_TAB)}!A2:H${MAX_DEVICES}`,
     `${quoted(SETTINGS_TAB)}!A1:B30`,
     `${quoted(INVITES_TAB)}!A1:I${MAX_INVITES + 1}`,
@@ -208,30 +217,41 @@ export async function loadAccess({ fresh = false } = {}) {
     data = await readRaw(id);
   }
   if (data.checkboxes.length) await upgradeLevels(id, data.checkboxes);
-  await ensureOrderSlipHeaders(id, data);
+  await ensureNewHeaders(id, data);
   if (data.adminCode === null) data.adminCode = await addAdminCode(id);
   cache = { at: Date.now(), data };
   return data;
 }
 
-/** One-off for 鑰匙簿 made before 落貨記錄: the 鑰匙 G / 邀請 I header
- *  cells are empty, so fill just those two cells (never touches any
- *  other header or row). Best effort, like upgradeLevels: until it
- *  works the apps still read and write fine — only the header label
- *  is missing. */
-async function ensureOrderSlipHeaders(id, data) {
+/** One-off for 鑰匙簿 made before 落貨記錄 / 免 Passkey: the 鑰匙 G / H
+ *  and 邀請 I header cells are empty, so fill just those cells (never
+ *  touches any other header or row). Best effort, like upgradeLevels:
+ *  until it works the apps still read and write fine — only the header
+ *  label is missing. */
+async function ensureNewHeaders(id, data) {
+  const head = (col) => String(data.keyHeader?.[col] ?? "").trim();
+  // 免 Passkey only goes into an EMPTY H1: before it existed the README
+  // said extra columns could go after G, so H1 may be the owner's own.
+  const keyHeads = [
+    [COL.orderslip, APPS.orderslip.label],
+    ...(head(COL.noPasskey) ? [] : [[COL.noPasskey, NO_PASSKEY_LABEL]]),
+  ].filter(([col, label]) => head(col) !== label);
+  const inviteHead = String(data.inviteHeader?.[INVITE_COL.orderslip] ?? "").trim() !== APPS.orderslip.label;
+  if (!keyHeads.length && !inviteHead) return;
   try {
     const tabs = await tabIds(id);
     const requests = [];
-    if (String(data.keyHeader?.[COL.orderslip] ?? "").trim() !== APPS.orderslip.label && tabs[KEYS_TAB] !== undefined) {
-      requests.push({ updateCells: { start: { sheetId: tabs[KEYS_TAB], rowIndex: 0, columnIndex: COL.orderslip }, rows: [{ values: [str(APPS.orderslip.label)] }], fields: "userEnteredValue" } });
+    if (tabs[KEYS_TAB] !== undefined) {
+      for (const [col, label] of keyHeads) {
+        requests.push({ updateCells: { start: { sheetId: tabs[KEYS_TAB], rowIndex: 0, columnIndex: col }, rows: [{ values: [str(label)] }], fields: "userEnteredValue" } });
+      }
     }
-    if (String(data.inviteHeader?.[INVITE_COL.orderslip] ?? "").trim() !== APPS.orderslip.label && tabs[INVITES_TAB] !== undefined) {
+    if (inviteHead && tabs[INVITES_TAB] !== undefined) {
       requests.push({ updateCells: { start: { sheetId: tabs[INVITES_TAB], rowIndex: 0, columnIndex: INVITE_COL.orderslip }, rows: [{ values: [str(APPS.orderslip.label)] }], fields: "userEnteredValue" } });
     }
     if (requests.length) await batch(id, requests);
   } catch (e) {
-    console.error("鑰匙簿: adding 落貨 header failed", e);
+    console.error("鑰匙簿: adding 落貨 / 免 Passkey header failed", e);
   }
 }
 
@@ -329,8 +349,10 @@ export const findDevice = (user, credId, opts) =>
   lookup((d) => d.devices.find((x) => x.credId === credId && x.keyHash === user.hash), opts);
 
 /** "approved" | "pending" | "none" for the device behind this request's
- *  session cookie (one cookie per key). */
+ *  session cookie (one cookie per key). A 免 Passkey person counts as
+ *  "approved" on every device, cookie or not. */
 export async function deviceState(user, cookieHeader) {
+  if (user.noPasskey) return "approved";
   const credId = sessionCred(readCookie(cookieHeader, cookieName(user.hash)), user.hash);
   if (!credId) return "none";
   const dev = await findDevice(user, credId);
@@ -339,7 +361,8 @@ export async function deviceState(user, cookieHeader) {
 
 /** What this request may do in this app: "write" | "read" | null (nothing).
  *  Needs the person set to 閱讀／寫入 for the app in 鑰匙 AND this device
- *  (its passkey session) ticked in 裝置. */
+ *  (its passkey session) ticked in 裝置 — or, instead of the device, 免
+ *  Passkey ticked in 鑰匙 H. */
 export async function accessLevel(app, key, cookieHeader) {
   if (!Object.hasOwn(APPS, app)) return null;
   const u = await findUser(key);
@@ -488,8 +511,9 @@ export async function register(invite, rawName) {
     {
       appendCells: {
         sheetId: tabs[KEYS_TAB],
-        // 7th value is the 落貨 column (G): blank = no access yet.
-        rows: [{ values: [str(name), level(null), level(null), str(appsText(want)), str(winnipegNow()), str(fingerprint(key)), level(null)] }],
+        // 7th value is the 落貨 column (G): blank = no access yet; 8th is
+        // 免 Passkey (H): unticked = passkey needed, as for everyone.
+        rows: [{ values: [str(name), level(null), level(null), str(appsText(want)), str(winnipegNow()), str(fingerprint(key)), level(null), checkbox(false)] }],
         fields: "userEnteredValue,dataValidation,userEnteredFormat.horizontalAlignment",
       },
     },
@@ -630,8 +654,11 @@ export function peopleOf(data) {
         asked: u.asked,
         requested: u.requested,
         level: u.level,
+        noPasskey: u.noPasskey,
         devices,
-        pending: waitingApps.length > 0 || devices.some((d) => !d.ok),
+        // A 免 Passkey person's devices don't matter, so one left
+        // unapproved doesn't keep them on the waiting list.
+        pending: waitingApps.length > 0 || (!u.noPasskey && devices.some((d) => !d.ok)),
       };
     })
     .reverse();
@@ -658,6 +685,26 @@ export async function setLevel(userId, app, want) {
   const sheetId = (await tabIds(id))[KEYS_TAB];
   await batch(id, [
     { updateCells: { start: { sheetId, rowIndex: u.row - 1, columnIndex: COL[app] }, rows: [{ values: [level(want)] }], fields: LEVEL_FIELDS } },
+  ]);
+  forgetCache();
+}
+
+/** 鑰匙!H (免 Passkey ☐) for one person: on = their key alone opens the
+ *  apps they're set to, on any device. */
+export async function setNoPasskey(userId, on) {
+  const id = accessSheetId();
+  const data = await loadAccess({ fresh: true });
+  const u = personOf(data, userId);
+  if (!u) throw goneUser();
+  const sheetId = (await tabIds(id))[KEYS_TAB];
+  await batch(id, [
+    {
+      updateCells: {
+        start: { sheetId, rowIndex: u.row - 1, columnIndex: COL.noPasskey },
+        rows: [{ values: [checkbox(on === true)] }],
+        fields: "userEnteredValue,dataValidation,userEnteredFormat.horizontalAlignment",
+      },
+    },
   ]);
   forgetCache();
 }

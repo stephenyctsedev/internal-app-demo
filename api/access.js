@@ -11,8 +11,9 @@
 //   {action:"admin-revoke", admin, code}                → {}
 //   {action:"admin-cleanup", admin}                     → {removed}  (deletes 過咗期 / 用完 links)
 //   {action:"admin-remove-legacy", admin, label}        → {}  (deletes an old fixed 設定 code)
-//   {action:"admin-people", admin}                      → {people:[{id, name, asked, requested, level, devices:[{id,label,at,ok}], pending}]}
+//   {action:"admin-people", admin}                      → {people:[{id, name, asked, requested, level, noPasskey, devices:[{id,label,at,ok}], pending}]}
 //   {action:"admin-set-level", admin, user, app, level} → {people}  (level "read" | "write" | null → 鑰匙 B / C)
+//   {action:"admin-no-passkey", admin, user, on}        → {people}  (鑰匙 H 免 Passkey ☐)
 //   {action:"admin-device", admin, device, ok}          → {people}  (裝置 批准 ☐)
 //   {action:"admin-remove-device", admin, device}       → {people}  (deletes the 裝置 row)
 //   {action:"admin-remove-person", admin, user}         → {people}  (deletes the 鑰匙 row + their 裝置 rows)
@@ -37,6 +38,7 @@ import {
   revokeInvite,
   setDevice,
   setLevel,
+  setNoPasskey,
 } from "./_access.js";
 import { newSession, sessionCookie, siteOf, verifyAssertion, verifyRegistration } from "./_passkey.js";
 import { langOf, localize } from "./_i18n.js";
@@ -135,6 +137,10 @@ export default async function handler(req, res) {
       case "admin-set-level":
         await needAdmin(b.admin);
         await setLevel(b.user, b.app, b.level ?? null);
+        return send(200, await listPeople({ fresh: true }));
+      case "admin-no-passkey":
+        await needAdmin(b.admin);
+        await setNoPasskey(b.user, b.on === true);
         return send(200, await listPeople({ fresh: true }));
       case "admin-device":
         await needAdmin(b.admin);

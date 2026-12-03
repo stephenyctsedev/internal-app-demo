@@ -22,6 +22,7 @@ h1{font-size:22px;margin:0 0 4px}p{margin:0 0 12px}.mute{color:var(--mute);font-
 .card img{width:44px;height:44px;border-radius:10px;flex:none}.card .t{flex:1;min-width:0}.card b{display:block}
 .pill{display:inline-block;font-size:13px;padding:2px 8px;border-radius:99px}
 .pill.ok{color:var(--ok);background:var(--ok-bg)}.pill.wait{color:var(--wait);background:var(--wait-bg)}.pill.no{color:var(--mute);border:1px solid var(--line)}
+.pill.warn{color:var(--err);border:1px solid var(--err);font-weight:600}
 a.btn,button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:10px 16px;cursor:pointer;text-decoration:none;color:var(--bg);background:var(--ink);white-space:nowrap}
 a.btn.stock{color:#fff;background:var(--stock)}a.btn.groupbuy{color:#fff;background:var(--groupbuy)}a.btn.orderslip{color:#fff;background:var(--orderslip)}
 button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
@@ -72,6 +73,11 @@ button.link{background:none;border:0;padding:2px 0;font-size:13px;font-weight:60
 .person .dv .t{flex:1;min-width:120px;font-size:14px;font-weight:600}.person .dv .t span{font-weight:400;color:var(--mute);font-size:13px;margin-left:6px}
 .person .dv button{padding:5px 11px;font-size:13px}
 .person .nodev{border-top:1px dashed var(--line);margin:4px 0 0;padding-top:6px;font-size:13px}
+.person .np{display:flex;gap:8px;align-items:center;padding:7px 0 5px;border-top:1px dashed var(--line);margin-top:4px;flex-wrap:wrap}
+.person .np .n{flex:1;min-width:140px;font-weight:600;font-size:15px}.person .np .n span{display:block;font-weight:400;font-size:12px;color:var(--mute)}
+.person .np .seg button.on[data-np="1"]{background:var(--err);color:#fff}
+.plist summary .pill{flex:none;font-size:12px;padding:0 7px}
+#npBox{border:1px solid var(--err);border-radius:12px;padding:8px 12px;font-size:14px}#npBox b{color:var(--err)}
 .person .err:empty{display:none}.person .err{margin:6px 0 0;font-size:14px}
 .plist{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .plist .person{border:0;border-radius:0;margin:0}.plist .person+.person{border-top:1px solid var(--line)}
@@ -218,7 +224,9 @@ export function keyPage(user, key, device, passkey, lang = "zh", inApp = null) {
 <p class="mute">${L("呢頁係你自己嘅鑰匙頁。", "This is your own key page.")}</p>${dev}${cards}
 <p class="err" id="err" role="alert"></p>
 ${device === "approved" && waiting ? `<p class="mute">${L("已經通知管理員。批准之後呢頁會自動更新，唔使閂。", "The admin has been notified. This page updates by itself once approved — no need to close it.")}</p>` : ""}
-<div class="note mute"><p><b>${L("呢條連結只可以喺你登記咗嘅裝置用。", "This link only works on devices you registered.")}</b>${L("畀咗其他人都開唔到，只會通知管理員。", " Anyone else who gets it can't open it — the admin just gets notified.")}</p>
+<div class="note mute"><p>${user.noPasskey
+    ? `<b>${L("呢條連結唔使登記裝置，邊部機開都得。", "This link works on any device, no registration needed.")}</b>${L("所以千祈唔好畀其他人，亦唔好 share 出去。", " So never give it to anyone else or share it.")}`
+    : `<b>${L("呢條連結只可以喺你登記咗嘅裝置用。", "This link only works on devices you registered.")}</b>${L("畀咗其他人都開唔到，只會通知管理員。", " Anyone else who gets it can't open it — the admin just gets notified.")}`}</p>
 <p>${L("撳「開啟」之後，喺 Safari 撳「分享 → 加入主畫面」（Android：Chrome 選單 → 加到主畫面），以後由主畫面開就得。", "After tapping \"Open\", in Safari tap Share → Add to Home Screen (Android: Chrome menu → Add to Home screen), then open it from your home screen.")}</p></div>`;
   const cfg = {
     rpId: passkey.rpId,
@@ -297,6 +305,7 @@ export function adminPage(lang = "zh") {
 <section id="people-tab" role="tabpanel" aria-labelledby="tabPeople">
 <p class="mute">${L("每個 app 揀「閱讀」（只睇）或「寫入」（可以改），再批准佢部裝置。<span class=\"tag\">●</span> = 佢有申請。", "Pick View or Edit for each app, then approve their device. <span class=\"tag\">●</span> = they asked for it.")}</p>
 <p class="err" id="peopleErr" role="alert"></p>
+<p id="npBox" hidden></p>
 <div id="pendBox" hidden><h2>${L("等緊批准", "Waiting for approval")}</h2><div id="pending"></div></div>
 <p class="mute" id="allDone" hidden>${L("冇嘢等緊批准 ✓", "Nothing waiting for approval ✓")}</p>
 <div id="restBox" hidden><h2>${L("全部用家", "Everyone")}</h2>
@@ -378,6 +387,16 @@ ${appRow("stock", true)}${appRow("groupbuy", false)}${appRow("orderslip", false)
       noName: L("（冇名）", "(no name)"),
       nobody: L("未有人申請。", "Nobody has applied yet."),
       device: L("裝置", "Device"),
+      np: L("免 Passkey", "No passkey"),
+      npHint: L("開咗 = 條連結邊部機都開到，唔使登記裝置", "On = their link opens on any device, no registration"),
+      npOff: L("關", "Off"),
+      npOn: L("開", "On"),
+      npDev: L("免 Passkey：唔使登記裝置", "No passkey: no device needed"),
+      confirmNp: L(
+        "「{n}」免 Passkey？\n\n之後佢條連結喺邊部機都開到，唔使 Face ID／指紋，你亦唔會收到新裝置 email。條連結畀咗人，嗰個人都入得。\n\n只開畀真係用唔到 passkey 嘅人，最好淨係畀「閱讀」。",
+        "No passkey for \"{n}\"?\n\nTheir link will then open on any device without Face ID / fingerprint, and you won't get new-device emails. Anyone they pass the link to gets in too.\n\nOnly for people who really can't use passkeys — View access is safest.",
+      ),
+      npList: L("免 Passkey（{n} 人）：", "No passkey ({n}): "),
     },
   };
   const script = `
@@ -428,7 +447,13 @@ const b=el("button",{type:"button",class:on?"on":"","aria-pressed":String(on),"d
 b.onclick=()=>{if(lv(p,a)!==v)act(card,{action:"admin-set-level",user:p.id,app:a,level:v})};seg.append(b)}
 const n=el("span",{class:"n"},C.short[a]);if(p.requested[a])n.append(el("span",{class:"tag",title:M.askedFor,"aria-label":M.askedFor},"●"));
 kids.push(el("div",{class:"app"},el("img",{src:"/icons/"+a+".svg",alt:""}),n,seg))}
-if(!p.devices.length)kids.push(el("p",{class:"mute nodev"},M.noDev));
+{const seg=el("div",{class:"seg",role:"group","aria-label":M.np});
+for(const[v,t]of[[false,M.npOff],[true,M.npOn]]){const on=!!p.noPasskey===v;
+const b=el("button",{type:"button",class:on?"on":"","aria-pressed":String(on),"data-np":v?"1":"0"},t);
+b.onclick=()=>{if(!!p.noPasskey===v)return;if(v&&!confirm(M.confirmNp.replace("{n}",p.name||M.noName)))return;act(card,{action:"admin-no-passkey",user:p.id,on:v})};seg.append(b)}
+kids.push(el("div",{class:"np"},el("span",{class:"n"},M.np,el("span",{},M.npHint)),seg))}
+if(p.noPasskey&&!p.devices.length)kids.push(el("p",{class:"mute nodev"},M.npDev));
+else if(!p.devices.length)kids.push(el("p",{class:"mute nodev"},M.noDev));
 for(const d of p.devices){const label=d.label||M.device,row=el("div",{class:"dv"},el("div",{class:"t"},label,el("span",{},day(d.at))));
 if(!d.ok){const b=el("button",{type:"button","data-act":"approve"},M.approve);b.onclick=()=>act(card,{action:"admin-device",device:d.id,ok:true});row.append(b)}
 else{const b=el("button",{type:"button",class:"ghost","data-act":"disable"},M.disable);b.onclick=()=>{if(confirm(M.confirmOff.replace("{d}",label)))act(card,{action:"admin-device",device:d.id,ok:false})};row.append(b)}
@@ -437,13 +462,16 @@ kids.push(row)}
 kids.push(el("p",{class:"err",role:"alert"}));return kids}
 function personHead(p,card,named=true){const del=el("button",{type:"button",class:"link","data-act":"remove-person"},M.removePerson);
 del.onclick=()=>{if(confirm(M.confirmPerson.replace("{n}",p.name||M.noName)))act(card,{action:"admin-remove-person",user:p.id})};
-const when=el("span",{class:"when"},(named?"":M.at)+day(p.asked));return el("div",{class:"head"},...(named?[el("b",{},p.name||M.noName)]:[]),when,del)}
+const when=el("span",{class:"when"},(named?"":M.at)+day(p.asked));
+return el("div",{class:"head"},...(named?[el("b",{},p.name||M.noName)]:[]),...(named&&p.noPasskey?[el("span",{class:"pill warn"},M.np)]:[]),when,del)}
 function personCard(p){if(p.pending){const card=el("div",{class:"box person wait","data-id":p.id});card.append(personHead(p,card),...personBody(p,card));return card}
 const card=el("details",{class:"person","data-id":p.id});if(opened.has(p.id))card.open=true;
 card.ontoggle=()=>{card.open?opened.add(p.id):opened.delete(p.id)};
 const lvl=Object.keys(C.apps).filter((a)=>lv(p,a)).map((a)=>C.short[a]+" "+(lv(p,a)==="write"?M.write:M.read)).join(" · ")||M.noApps;
-card.append(el("summary",{},el("b",{},p.name||M.noName),el("span",{class:"sum"},lvl+" · "+M.nDevices.replace("{n}",p.devices.length))),personHead(p,card,false),...personBody(p,card));return card}
+card.append(el("summary",{},el("b",{},p.name||M.noName),...(p.noPasskey?[el("span",{class:"pill warn"},M.np)]:[]),el("span",{class:"sum"},lvl+" · "+M.nDevices.replace("{n}",p.devices.length))),personHead(p,card,false),...personBody(p,card));return card}
 function renderPeople(list){people=list;const pend=list.filter((p)=>p.pending),rest=list.filter((p)=>!p.pending);
+const np=list.filter((p)=>p.noPasskey);$("npBox").hidden=!np.length;
+$("npBox").replaceChildren(el("b",{},M.npList.replace("{n}",np.length)),np.map((p)=>p.name||M.noName).join(M.sep));
 $("count").textContent=pend.length;$("count").hidden=!pend.length;
 $("pendBox").hidden=!pend.length;$("pending").replaceChildren(...pend.map(personCard));
 $("allDone").hidden=!!pend.length||!list.length;

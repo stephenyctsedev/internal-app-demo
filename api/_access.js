@@ -3,10 +3,13 @@
 // Sheet = env ACCESS_SHEET_ID, shared only with the owner + the service
 // account. Four tabs (created on first use if missing):
 //   鑰匙  A 名 · B 倉庫 ▾ · C 團購 ▾ · D 申請 · E 申請時間 · F Key 指紋 · G 落貨 ▾
-//         · H 免 Passkey ☐
+//         · H 免 Passkey 到期
 //         (B / C / G: blank = no access · 閱讀 = read only · 寫入 = read + write;
-//          H ticked = this person's key opens the apps on ANY device, no
-//          passkey — see accessLevel. Blank / old rows = passkey as usual.)
+//          H a time "YYYY-MM-DD HH:mm" (Winnipeg) still in the future = this
+//          person's key opens the apps on ANY device, no passkey, until then
+//          — see accessLevel. Blank / past / old rows = passkey as usual. A
+//          ☑ tick (the first version of 免 Passkey, or ticked by hand) is
+//          turned into "now + 30 days" on the next read.)
 //   裝置  A 名 · B 批准 ☐ · C 裝置 · D 登記時間 · E Key 指紋 · F Passkey ID · G 算法 · H 公鑰
 //   邀請  one row per invite link, made on the 管理 page (/?admin=…):
 //         A 邀請碼 · B 倉庫 ☐ · C 團購 ☐ · D 畀邊個 · E 建立時間 · F 到期
@@ -32,9 +35,11 @@
 // (Face ID / fingerprint / screen lock), gets a row in 裝置, and only works
 // once the owner ticks that row. A shared link therefore only lets someone
 // *ask* for a device, which emails the owner (as does a new key).
-// Exception: a person whose 免 Passkey (鑰匙 H) is ticked needs no device at
-// all — their key alone opens what B / C / G allow, so their link must not
-// be passed on. Meant for the odd person who can't use passkeys.
+// Exception: a person whose 免 Passkey (鑰匙 H) hasn't expired needs no device
+// at all — their key alone opens what B / C / G allow, so their link must not
+// be passed on. Meant for the odd person who can't use passkeys, and always
+// for a limited time (7 / 30 / 90 days): once H is past, they're back to
+// needing a passkey without anyone having to remember to switch it off.
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { APPS, HttpError, sheetsApi } from "./_lib.js";
 import { ALGS, cookieName, readCookie, sessionCred } from "./_passkey.js";
@@ -58,6 +63,10 @@ export const LEGACY_INVITES = [
   { label: `${APPS.stock.label}＋${APPS.groupbuy.label}邀請碼`, apps: ["stock", "groupbuy"] },
 ];
 export const NO_PASSKEY_LABEL = "免 Passkey";
+/** How long 免 Passkey can be turned on for (days). A ☑ tick in 鑰匙 H gets
+ *  NO_PASSKEY_DEFAULT_DAYS. */
+export const NO_PASSKEY_DAYS = [7, 30, 90];
+export const NO_PASSKEY_DEFAULT_DAYS = 30;
 const HEADER = ["名", APPS.stock.label, APPS.groupbuy.label, "申請", "申請時間", "Key 指紋", APPS.orderslip.label, NO_PASSKEY_LABEL];
 const COL = { stock: 1, groupbuy: 2, requested: 3, orderslip: 6, noPasskey: 7 }; // 0-based column of each field
 /** 0-based columns of the 邀請 tab's app checkboxes (落貨 sits at the end, col I). */
@@ -100,6 +109,19 @@ function sameSecret(a, b) {
 
 // --- reading -----------------------------------------------------------------
 
+/** 鑰匙!H → when 免 Passkey ends ("YYYY-MM-DD HH:mm", Winnipeg), or "" for
+ *  passkey needed. A time we wrote, or a date the owner typed in (counts
+ *  from 00:00 that day, i.e. the day before is the last whole day). A ☑
+ *  gets the default from now (loadAccess writes that back); anything else
+ *  (☐, blank, notes) = "". */
+function noPasskeyUntil(v) {
+  if (v === false || /^false$/i.test(String(v ?? "").trim())) return "";
+  if (ticked(v)) return winnipegAt(Date.now() + NO_PASSKEY_DEFAULT_DAYS * 86400_000);
+  const t = sheetTime(v);
+  const m = t.match(/^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?$/);
+  return m ? `${m[1]} ${m[2] ?? "00:00"}` : "";
+}
+
 /** A time cell → "YYYY-MM-DD HH:mm". We write text, but if the owner types
  *  a date into the cell Sheets stores a serial number (days since
  *  1899-12-30, wall-clock time), which we turn back into the same text. */
@@ -115,6 +137,11 @@ let cache = null; // { at, data }
 
 function parse(rows, deviceRows, settingRows, inviteRows, keyHeader = [], inviteHeader = []) {
   const users = [];
+  // H is only 免 Passkey if H1 says so (or is blank, and gets the label —
+  // see ensureNewHeaders): an older 鑰匙簿 may use H for the owner's notes.
+  const h1 = String(keyHeader[COL.noPasskey] ?? "").trim();
+  const npOurs = !h1 || h1 === NO_PASSKEY_LABEL;
+  const npTicks = [];
   rows.forEach((r, i) => {
     const hash = String(r[5] ?? "").trim().toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(hash)) return;
@@ -127,8 +154,18 @@ function parse(rows, deviceRows, settingRows, inviteRows, keyHeader = [], invite
       level: { stock: levelOf(r[COL.stock]), groupbuy: levelOf(r[COL.groupbuy]), orderslip: levelOf(r[COL.orderslip]) },
       ok: { stock: !!levelOf(r[COL.stock]), groupbuy: !!levelOf(r[COL.groupbuy]), orderslip: !!levelOf(r[COL.orderslip]) },
       requested: { stock: req.includes(APPS.stock.label), groupbuy: req.includes(APPS.groupbuy.label), orderslip: req.includes(APPS.orderslip.label) },
-      noPasskey: ticked(r[COL.noPasskey]),
+      // "" = passkey needed. See noPasskeyUntil / the noPasskey getter.
+      noPasskeyUntil: npOurs ? noPasskeyUntil(r[COL.noPasskey]) : "",
+      /** 免 Passkey right now: H holds a time that hasn't come yet. Worked
+       *  out on every check (not when the 鑰匙簿 was read), so it ends on
+       *  time even mid-cache. */
+      get noPasskey() {
+        return !!this.noPasskeyUntil && this.noPasskeyUntil > winnipegNow();
+      },
     });
+    // A ☑ in H: no end date yet, so give it the default (loadAccess writes
+    // it back). Until that write works it still counts from now.
+    if (npOurs && ticked(r[COL.noPasskey])) npTicks.push({ row: i + 2, until: users.at(-1).noPasskeyUntil });
   });
   const devices = [];
   deviceRows.forEach((r, i) => {
@@ -179,7 +216,7 @@ function parse(rows, deviceRows, settingRows, inviteRows, keyHeader = [], invite
       if (isCheckbox(r[COL[app]])) checkboxes.push({ row: i + 2, col: COL[app], write: ticked(r[COL[app]]) });
     }
   });
-  return { users, devices, invites, legacy, adminCode, checkboxes, keyHeader, inviteHeader };
+  return { users, devices, invites, legacy, adminCode, checkboxes, npTicks, keyHeader, inviteHeader };
 }
 
 /** All four tabs in ONE values:batchGet — Google counts each request
@@ -217,6 +254,7 @@ export async function loadAccess({ fresh = false } = {}) {
     data = await readRaw(id);
   }
   if (data.checkboxes.length) await upgradeLevels(id, data.checkboxes);
+  if (data.npTicks.length) await datedNoPasskey(id, data.npTicks);
   await ensureNewHeaders(id, data);
   if (data.adminCode === null) data.adminCode = await addAdminCode(id);
   cache = { at: Date.now(), data };
@@ -274,6 +312,26 @@ async function upgradeLevels(id, cells) {
     })));
   } catch (e) {
     console.error("鑰匙簿 upgrade to 閱讀／寫入 failed", e);
+  }
+}
+
+/** 鑰匙!H cells holding a ☑ (免 Passkey from before it had an end date, or
+ *  ticked by hand): write the end date parse() gave them (now + 30 days),
+ *  so the 30 days really start now and don't restart on every read. Best
+ *  effort like upgradeLevels: until it works the tick counts from now. */
+async function datedNoPasskey(id, cells) {
+  try {
+    const sheetId = (await tabIds(id))[KEYS_TAB];
+    if (sheetId === undefined) return;
+    await batch(id, cells.map((c) => ({
+      updateCells: {
+        start: { sheetId, rowIndex: c.row - 1, columnIndex: COL.noPasskey },
+        rows: [{ values: [npCell(c.until)] }],
+        fields: LEVEL_FIELDS,
+      },
+    })));
+  } catch (e) {
+    console.error("鑰匙簿: dating 免 Passkey ☑ failed", e);
   }
 }
 
@@ -349,8 +407,8 @@ export const findDevice = (user, credId, opts) =>
   lookup((d) => d.devices.find((x) => x.credId === credId && x.keyHash === user.hash), opts);
 
 /** "approved" | "pending" | "none" for the device behind this request's
- *  session cookie (one cookie per key). A 免 Passkey person counts as
- *  "approved" on every device, cookie or not. */
+ *  session cookie (one cookie per key). A 免 Passkey person (not yet
+ *  expired) counts as "approved" on every device, cookie or not. */
 export async function deviceState(user, cookieHeader) {
   if (user.noPasskey) return "approved";
   const credId = sessionCred(readCookie(cookieHeader, cookieName(user.hash)), user.hash);
@@ -361,8 +419,8 @@ export async function deviceState(user, cookieHeader) {
 
 /** What this request may do in this app: "write" | "read" | null (nothing).
  *  Needs the person set to 閱讀／寫入 for the app in 鑰匙 AND this device
- *  (its passkey session) ticked in 裝置 — or, instead of the device, 免
- *  Passkey ticked in 鑰匙 H. */
+ *  (its passkey session) ticked in 裝置 — or, instead of the device, a 免
+ *  Passkey end date in 鑰匙 H that hasn't come yet. */
 export async function accessLevel(app, key, cookieHeader) {
   if (!Object.hasOwn(APPS, app)) return null;
   const u = await findUser(key);
@@ -415,6 +473,9 @@ const level = (v) => ({
   userEnteredFormat: { horizontalAlignment: "CENTER" },
 });
 const LEVEL_FIELDS = "userEnteredValue,dataValidation,userEnteredFormat.horizontalAlignment";
+/** A 鑰匙!H cell: the 免 Passkey end time as text ("" = passkey needed).
+ *  Written with LEVEL_FIELDS, so an old ☐ checkbox there goes away. */
+const npCell = (until) => ({ userEnteredValue: { stringValue: until || "" }, userEnteredFormat: { horizontalAlignment: "CENTER" } });
 
 /** Adds 鑰匙 / 裝置 / 邀請 / 設定 if they are missing (never touches existing tabs). */
 async function setup(id) {
@@ -512,8 +573,8 @@ export async function register(invite, rawName) {
       appendCells: {
         sheetId: tabs[KEYS_TAB],
         // 7th value is the 落貨 column (G): blank = no access yet; 8th is
-        // 免 Passkey (H): unticked = passkey needed, as for everyone.
-        rows: [{ values: [str(name), level(null), level(null), str(appsText(want)), str(winnipegNow()), str(fingerprint(key)), level(null), checkbox(false)] }],
+        // 免 Passkey (H): blank = passkey needed, as for everyone.
+        rows: [{ values: [str(name), level(null), level(null), str(appsText(want)), str(winnipegNow()), str(fingerprint(key)), level(null), npCell("")] }],
         fields: "userEnteredValue,dataValidation,userEnteredFormat.horizontalAlignment",
       },
     },
@@ -655,6 +716,8 @@ export function peopleOf(data) {
         requested: u.requested,
         level: u.level,
         noPasskey: u.noPasskey,
+        // The end time even once it's past, so the page can say it expired.
+        noPasskeyUntil: u.noPasskeyUntil,
         devices,
         // A 免 Passkey person's devices don't matter, so one left
         // unapproved doesn't keep them on the waiting list.
@@ -689,9 +752,11 @@ export async function setLevel(userId, app, want) {
   forgetCache();
 }
 
-/** 鑰匙!H (免 Passkey ☐) for one person: on = their key alone opens the
- *  apps they're set to, on any device. */
-export async function setNoPasskey(userId, on) {
+/** 鑰匙!H (免 Passkey 到期) for one person: `days` (7 / 30 / 90) = their key
+ *  alone opens the apps they're set to, on any device, for that many days
+ *  from now (again from now if it was already on); 0 / null = off now. */
+export async function setNoPasskey(userId, days) {
+  if (!(days === null || days === 0 || NO_PASSKEY_DAYS.includes(days))) throw new HttpError(400, "bad_input", "揀唔啱。");
   const id = accessSheetId();
   const data = await loadAccess({ fresh: true });
   const u = personOf(data, userId);
@@ -701,8 +766,8 @@ export async function setNoPasskey(userId, on) {
     {
       updateCells: {
         start: { sheetId, rowIndex: u.row - 1, columnIndex: COL.noPasskey },
-        rows: [{ values: [checkbox(on === true)] }],
-        fields: "userEnteredValue,dataValidation,userEnteredFormat.horizontalAlignment",
+        rows: [{ values: [npCell(days ? winnipegAt(Date.now() + days * 86400_000) : "")] }],
+        fields: LEVEL_FIELDS,
       },
     },
   ]);

@@ -3,6 +3,7 @@
 // invite links).
 // Plain HTML + a few lines of JS, no build.
 import { APPS } from "./_lib.js";
+import { NO_PASSKEY_DAYS } from "./_access.js";
 import { LANG_STYLE, langScript, langToggle } from "./_i18n.js";
 import { splashLinks } from "./_splash.js";
 
@@ -75,7 +76,8 @@ button.link{background:none;border:0;padding:2px 0;font-size:13px;font-weight:60
 .person .nodev{border-top:1px dashed var(--line);margin:4px 0 0;padding-top:6px;font-size:13px}
 .person .np{display:flex;gap:8px;align-items:center;padding:7px 0 5px;border-top:1px dashed var(--line);margin-top:4px;flex-wrap:wrap}
 .person .np .n{flex:1;min-width:140px;font-weight:600;font-size:15px}.person .np .n span{display:block;font-weight:400;font-size:12px;color:var(--mute)}
-.person .np .seg button.on[data-np="1"]{background:var(--err);color:#fff}
+.person .np.on .n span{color:var(--err);font-weight:600}.person .np.old .n span{color:var(--wait)}
+.pill.old{color:var(--mute);border:1px dashed var(--line)}
 .plist summary .pill{flex:none;font-size:12px;padding:0 7px}
 #npBox{border:1px solid var(--err);border-radius:12px;padding:8px 12px;font-size:14px}#npBox b{color:var(--err)}
 .person .err:empty{display:none}.person .err{margin:6px 0 0;font-size:14px}
@@ -225,7 +227,7 @@ export function keyPage(user, key, device, passkey, lang = "zh", inApp = null) {
 <p class="err" id="err" role="alert"></p>
 ${device === "approved" && waiting ? `<p class="mute">${L("已經通知管理員。批准之後呢頁會自動更新，唔使閂。", "The admin has been notified. This page updates by itself once approved — no need to close it.")}</p>` : ""}
 <div class="note mute"><p>${user.noPasskey
-    ? `<b>${L("呢條連結唔使登記裝置，邊部機開都得。", "This link works on any device, no registration needed.")}</b>${L("所以千祈唔好畀其他人，亦唔好 share 出去。", " So never give it to anyone else or share it.")}`
+    ? `<b>${L(`呢條連結到 ${esc(user.noPasskeyUntil)}（Winnipeg 時間）之前唔使登記裝置，邊部機開都得。`, `Until ${esc(user.noPasskeyUntil)} (Winnipeg time) this link works on any device, no registration needed.`)}</b>${L("所以千祈唔好畀其他人，亦唔好 share 出去。過咗期就要用 Face ID／指紋登記裝置。", " So never give it to anyone else or share it. After that you'll need to register a device with Face ID / fingerprint.")}`
     : `<b>${L("呢條連結只可以喺你登記咗嘅裝置用。", "This link only works on devices you registered.")}</b>${L("畀咗其他人都開唔到，只會通知管理員。", " Anyone else who gets it can't open it — the admin just gets notified.")}`}</p>
 <p>${L("撳「開啟」之後，喺 Safari 撳「分享 → 加入主畫面」（Android：Chrome 選單 → 加到主畫面），以後由主畫面開就得。", "After tapping \"Open\", in Safari tap Share → Add to Home Screen (Android: Chrome menu → Add to Home screen), then open it from your home screen.")}</p></div>`;
   const cfg = {
@@ -342,6 +344,7 @@ ${appRow("stock", true)}${appRow("groupbuy", false)}${appRow("orderslip", false)
   const cfg = {
     apps: Object.fromEntries(Object.keys(APPS).map((id) => [id, L(APPS[id].title, APPS[id].titleEn)])),
     short: Object.fromEntries(Object.keys(APPS).map((id) => [id, L(APPS[id].label, APPS[id].titleEn)])),
+    npDays: NO_PASSKEY_DAYS,
     m: {
       pick: L("最少揀一個 app。", "Pick at least one app."),
       fail: L("做唔到，請再試一次。", "That didn't work — please try again."),
@@ -388,13 +391,17 @@ ${appRow("stock", true)}${appRow("groupbuy", false)}${appRow("orderslip", false)
       nobody: L("未有人申請。", "Nobody has applied yet."),
       device: L("裝置", "Device"),
       np: L("免 Passkey", "No passkey"),
-      npHint: L("開咗 = 條連結邊部機都開到，唔使登記裝置", "On = their link opens on any device, no registration"),
+      npHint: L("開咗 = 條連結邊部機都開到，唔使登記裝置；到期自動關", "On = their link opens on any device, no registration; turns itself off when it expires"),
       npOff: L("關", "Off"),
-      npOn: L("開", "On"),
+      npN: L("{d} 日", "{d} days"),
+      npUntil: L("到 {t} · 仲有 {d} 日", "Until {t} · {d} days left"),
+      npOld: L("{t} 已經過咗期，而家要 passkey", "Expired {t} — passkey needed now"),
+      npOldPill: L("免 Passkey 過咗期", "No passkey expired"),
+      npTill: L("到 {t}", "until {t}"),
       npDev: L("免 Passkey：唔使登記裝置", "No passkey: no device needed"),
       confirmNp: L(
-        "「{n}」免 Passkey？\n\n之後佢條連結喺邊部機都開到，唔使 Face ID／指紋，你亦唔會收到新裝置 email。條連結畀咗人，嗰個人都入得。\n\n只開畀真係用唔到 passkey 嘅人，最好淨係畀「閱讀」。",
-        "No passkey for \"{n}\"?\n\nTheir link will then open on any device without Face ID / fingerprint, and you won't get new-device emails. Anyone they pass the link to gets in too.\n\nOnly for people who really can't use passkeys — View access is safest.",
+        "「{n}」免 Passkey {d} 日？\n\n呢 {d} 日佢條連結喺邊部機都開到，唔使 Face ID／指紋，你亦唔會收到新裝置 email。條連結畀咗人，嗰個人都入得。過咗 {d} 日自動變返要 passkey。\n\n只開畀真係用唔到 passkey 嘅人，最好淨係畀「閱讀」。",
+        "No passkey for \"{n}\" for {d} days?\n\nFor {d} days their link opens on any device without Face ID / fingerprint, and you won't get new-device emails. Anyone they pass the link to gets in too. After {d} days it needs a passkey again by itself.\n\nOnly for people who really can't use passkeys — View access is safest.",
       ),
       npList: L("免 Passkey（{n} 人）：", "No passkey ({n}): "),
     },
@@ -440,6 +447,9 @@ lg.append(el("div",{class:"box inv"},head,el("p",{class:"meta"},o.label+" · "+M
 const opened=new Set();let people=[];
 const lv=(p,a)=>p.level[a]??null;
 const day=(t)=>String(t||"").slice(5); // "2026-11-27 23:46" → "11-27 23:46"
+// Whole days (rounded up) until a Winnipeg time (fixed UTC−5, like the server).
+const daysLeft=(t)=>Math.max(1,Math.ceil((Date.parse(String(t).replace(" ","T")+":00Z")+5*3600e3-Date.now())/864e5));
+const npPill=(p)=>p.noPasskey?[el("span",{class:"pill warn",title:M.npTill.replace("{t}",p.noPasskeyUntil)},M.np)]:p.noPasskeyUntil?[el("span",{class:"pill old"},M.npOldPill)]:[];
 function personBody(p,card){const kids=[];
 for(const a of Object.keys(C.apps)){const seg=el("div",{class:"seg",role:"group","aria-label":C.apps[a]});
 for(const[v,t]of[[null,M.none],["read",M.read],["write",M.write]]){const on=lv(p,a)===v;
@@ -448,10 +458,11 @@ b.onclick=()=>{if(lv(p,a)!==v)act(card,{action:"admin-set-level",user:p.id,app:a
 const n=el("span",{class:"n"},C.short[a]);if(p.requested[a])n.append(el("span",{class:"tag",title:M.askedFor,"aria-label":M.askedFor},"●"));
 kids.push(el("div",{class:"app"},el("img",{src:"/icons/"+a+".svg",alt:""}),n,seg))}
 {const seg=el("div",{class:"seg",role:"group","aria-label":M.np});
-for(const[v,t]of[[false,M.npOff],[true,M.npOn]]){const on=!!p.noPasskey===v;
-const b=el("button",{type:"button",class:on?"on":"","aria-pressed":String(on),"data-np":v?"1":"0"},t);
-b.onclick=()=>{if(!!p.noPasskey===v)return;if(v&&!confirm(M.confirmNp.replace("{n}",p.name||M.noName)))return;act(card,{action:"admin-no-passkey",user:p.id,on:v})};seg.append(b)}
-kids.push(el("div",{class:"np"},el("span",{class:"n"},M.np,el("span",{},M.npHint)),seg))}
+for(const d of [0,...C.npDays]){const on=!d&&!p.noPasskey;
+const b=el("button",{type:"button",class:on?"on":"","aria-pressed":String(on),"data-np":String(d)},d?M.npN.replace("{d}",d):M.npOff);
+b.onclick=()=>{if(on)return;if(d&&!p.noPasskey&&!confirm(M.confirmNp.replace("{n}",p.name||M.noName).replaceAll("{d}",d)))return;act(card,{action:"admin-no-passkey",user:p.id,days:d})};seg.append(b)}
+const old=!p.noPasskey&&!!p.noPasskeyUntil,hint=p.noPasskey?M.npUntil.replace("{t}",day(p.noPasskeyUntil)).replace("{d}",daysLeft(p.noPasskeyUntil)):old?M.npOld.replace("{t}",day(p.noPasskeyUntil)):M.npHint;
+kids.push(el("div",{class:"np"+(p.noPasskey?" on":old?" old":"")},el("span",{class:"n"},M.np,el("span",{},hint)),seg))}
 if(p.noPasskey&&!p.devices.length)kids.push(el("p",{class:"mute nodev"},M.npDev));
 else if(!p.devices.length)kids.push(el("p",{class:"mute nodev"},M.noDev));
 for(const d of p.devices){const label=d.label||M.device,row=el("div",{class:"dv"},el("div",{class:"t"},label,el("span",{},day(d.at))));
@@ -463,15 +474,15 @@ kids.push(el("p",{class:"err",role:"alert"}));return kids}
 function personHead(p,card,named=true){const del=el("button",{type:"button",class:"link","data-act":"remove-person"},M.removePerson);
 del.onclick=()=>{if(confirm(M.confirmPerson.replace("{n}",p.name||M.noName)))act(card,{action:"admin-remove-person",user:p.id})};
 const when=el("span",{class:"when"},(named?"":M.at)+day(p.asked));
-return el("div",{class:"head"},...(named?[el("b",{},p.name||M.noName)]:[]),...(named&&p.noPasskey?[el("span",{class:"pill warn"},M.np)]:[]),when,del)}
+return el("div",{class:"head"},...(named?[el("b",{},p.name||M.noName)]:[]),...(named?npPill(p):[]),when,del)}
 function personCard(p){if(p.pending){const card=el("div",{class:"box person wait","data-id":p.id});card.append(personHead(p,card),...personBody(p,card));return card}
 const card=el("details",{class:"person","data-id":p.id});if(opened.has(p.id))card.open=true;
 card.ontoggle=()=>{card.open?opened.add(p.id):opened.delete(p.id)};
 const lvl=Object.keys(C.apps).filter((a)=>lv(p,a)).map((a)=>C.short[a]+" "+(lv(p,a)==="write"?M.write:M.read)).join(" · ")||M.noApps;
-card.append(el("summary",{},el("b",{},p.name||M.noName),...(p.noPasskey?[el("span",{class:"pill warn"},M.np)]:[]),el("span",{class:"sum"},lvl+" · "+M.nDevices.replace("{n}",p.devices.length))),personHead(p,card,false),...personBody(p,card));return card}
+card.append(el("summary",{},el("b",{},p.name||M.noName),...npPill(p),el("span",{class:"sum"},lvl+" · "+M.nDevices.replace("{n}",p.devices.length))),personHead(p,card,false),...personBody(p,card));return card}
 function renderPeople(list){people=list;const pend=list.filter((p)=>p.pending),rest=list.filter((p)=>!p.pending);
 const np=list.filter((p)=>p.noPasskey);$("npBox").hidden=!np.length;
-$("npBox").replaceChildren(el("b",{},M.npList.replace("{n}",np.length)),np.map((p)=>p.name||M.noName).join(M.sep));
+$("npBox").replaceChildren(el("b",{},M.npList.replace("{n}",np.length)),np.map((p)=>(p.name||M.noName)+"（"+M.npTill.replace("{t}",day(p.noPasskeyUntil))+"）").join(M.sep));
 $("count").textContent=pend.length;$("count").hidden=!pend.length;
 $("pendBox").hidden=!pend.length;$("pending").replaceChildren(...pend.map(personCard));
 $("allDone").hidden=!!pend.length||!list.length;

@@ -11,9 +11,9 @@
 //   {action:"admin-revoke", admin, code}                → {}
 //   {action:"admin-cleanup", admin}                     → {removed}  (deletes 過咗期 / 用完 links)
 //   {action:"admin-remove-legacy", admin, label}        → {}  (deletes an old fixed 設定 code)
-//   {action:"admin-people", admin}                      → {people:[{id, name, asked, requested, level, noPasskey, devices:[{id,label,at,ok}], pending}]}
+//   {action:"admin-people", admin}                      → {people:[{id, name, asked, requested, level, noPasskey, noPasskeyUntil, devices:[{id,label,at,ok}], pending}]}
 //   {action:"admin-set-level", admin, user, app, level} → {people}  (level "read" | "write" | null → 鑰匙 B / C)
-//   {action:"admin-no-passkey", admin, user, on}        → {people}  (鑰匙 H 免 Passkey ☐)
+//   {action:"admin-no-passkey", admin, user, days}      → {people}  (鑰匙 H 免 Passkey 到期: days 7 / 30 / 90 from now, 0 = off)
 //   {action:"admin-device", admin, device, ok}          → {people}  (裝置 批准 ☐)
 //   {action:"admin-remove-device", admin, device}       → {people}  (deletes the 裝置 row)
 //   {action:"admin-remove-person", admin, user}         → {people}  (deletes the 鑰匙 row + their 裝置 rows)
@@ -140,7 +140,7 @@ export default async function handler(req, res) {
         return send(200, await listPeople({ fresh: true }));
       case "admin-no-passkey":
         await needAdmin(b.admin);
-        await setNoPasskey(b.user, b.on === true);
+        await setNoPasskey(b.user, b.days === null || b.days === undefined ? 0 : b.days);
         return send(200, await listPeople({ fresh: true }));
       case "admin-device":
         await needAdmin(b.admin);

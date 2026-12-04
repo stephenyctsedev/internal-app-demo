@@ -581,10 +581,51 @@ await page.screenshot({ path: new URL("web_os.png", import.meta.url).pathname })
   await page.reload();
   await page.waitForSelector("text=永達 嘉美雞", { timeout: 10000 });
 }
+{
+  // 全部日子搵貨: every date tab in ONE values:batchGet, grouped by item.
+  const c0 = calls.length;
+  await page.click("button[role=tab]:has-text(\"全部日子搵貨\")");
+  await page.waitForSelector("text=已讀 2 日", { timeout: 10000 });
+  await page.waitForLoadState("networkidle");
+  const during = calls.slice(c0);
+  check("全部日子搵貨: 1 tabs read + 1 batchGet for every day, no per-day reads",
+    during.filter((c) => c.endsWith(`${OS}/values:batchGet`)).length === 1 &&
+    during.filter((c) => c === `GET /v4/spreadsheets/${OS}`).length === 1 &&
+    !during.some((c) => c.includes(`${OS}/values/`)), JSON.stringify(during));
+  await page.fill("input[type=search]", "嘉美雞");
+  const grp = page.locator("[data-testid=global-group]");
+  await grp.first().waitFor({ timeout: 5000 });
+  const txt = (await grp.first().innerText()).replace(/\s+/g, " ");
+  check("全部日子搵貨: 嘉美雞 → one item, 2 days newest first, total 3, received / DO shown",
+    (await grp.count()) === 1 && txt.includes("1212965") && txt.includes("2 日落過") && /合共 3/.test(txt) &&
+    txt.indexOf("2026-12-02") < txt.indexOf("2026-11-30") && txt.includes("#99301"), txt);
+  await page.fill("input[type=search]", "#99313");
+  await page.waitForSelector("text=26-30去腸有尾白蝦肉", { timeout: 5000 });
+  check("全部日子搵貨: search by DO no. finds the item", (await grp.count()) === 1);
+  await page.fill("input[type=search]", "zzz-nothing");
+  await page.waitForSelector("text=都冇落過呢隻貨", { timeout: 5000 });
+  check("全部日子搵貨: no edit buttons in the results", (await page.locator("button", { hasText: "編輯" }).count()) === 0);
+  await page.fill("input[type=search]", "1212965");
+  await page.screenshot({ path: new URL("web_os_global.png", import.meta.url).pathname });
+  await page.locator("[data-testid=global-group] button", { hasText: "2026-11-30" }).click();
+  await page.waitForSelector("h1:has-text(\"2026-11-30\")", { timeout: 5000 });
+  await page.waitForSelector("text=#99301", { timeout: 5000 });
+  check("tap a day → that day's order, search pre-filled with the code",
+    (await page.inputValue("input[type=search]")) === "1212965" && (await page.locator("text=#99301").count()) >= 1);
+  r = await sheetsReq(auth, { app: "stock", tool: "batch_get_values", input: { spreadsheetId: OS, ranges: ["'2026-12-02'!A1:B2"] } });
+  check("batch_get_values on another app's Sheet → 403", r.status === 403);
+  r = await sheetsReq(auth, { app: "orderslip", tool: "batch_get_values", input: { spreadsheetId: OS, ranges: [] } });
+  check("batch_get_values with no ranges → 400", r.status === 400);
+  await page.goto(`${base}/?app=orderslip&key=${mk}`);
+  await page.waitForSelector("text=永達 嘉美雞", { timeout: 10000 });
+}
 // --- 閱讀 for 落貨: server 403 + hidden edit controls, other apps unaffected ---
 setLevel(1, 6, "閱讀");
 r = await sheetsReq(auth, { app: "orderslip", tool: "get_values", input: { spreadsheetId: OS, range: "'2026-12-02'!A1:J3" } });
 check("閱讀 (落貨): get_values ok", r.status === 200);
+r = await sheetsReq(auth, { app: "orderslip", tool: "batch_get_values", input: { spreadsheetId: OS, ranges: ["'2026-12-02'!A1:J3", "'2026-11-30'!A1:J3"] } });
+j = await r.json();
+check("閱讀 (落貨): batch_get_values (全部日子搵貨) ok, ranges in order", r.status === 200 && j.valueRanges?.length === 2 && j.valueRanges[1].values[1]?.[9] === "#99301", JSON.stringify(j));
 const osBefore2 = JSON.stringify(win.__ss[OS]);
 r = await sheetsReq(auth, { app: "orderslip", tool: "update_spreadsheet", input: { spreadsheetId: OS, requests: [{ updateCells: { start: { sheetId: 111, rowIndex: 1, columnIndex: 8 }, rows: [{ values: [{ userEnteredValue: { stringValue: "5" } }] }], fields: "userEnteredValue" } }] } });
 j = await r.json();

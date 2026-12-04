@@ -14,7 +14,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, forgetCache, type OrderData, type OrderItem } from "./api";
+import { api, forgetCache, type AllOrders, type OrderData, type OrderItem } from "./api";
 import { LangToggle, t, useDocTitle, useLang } from "../../shared/i18n";
 import { readOnly } from "../../shared/access";
 
@@ -387,6 +387,178 @@ function ItemRow({ item, tab }: { item: OrderItem; tab: string }) {
   );
 }
 
+// --- 全部日子搵貨 --------------------------------------------------------------
+// Every order day at once (api.getAllOrders, one batched read), searched
+// in the page: the matches are grouped by item, each listing the days it
+// was ordered, newest first. Tapping a day opens that day's order with
+// the item's code in the search box. Read only — no edit button here.
+
+const MAX_GROUPS = 60;
+
+type DayHit = { tab: string; item: OrderItem };
+type ItemGroup = { key: string; first: OrderItem; hits: DayHit[] };
+
+function groupKey(it: OrderItem): string {
+  return it.no_code ? `desc:${it.name_zh}` : `code:${it.stock_code}`;
+}
+
+function StatusChip({ item }: { item: OrderItem }) {
+  const receivedUnit = item.is_rmd ? "KG" : item.is_dragon_river ? "包" : item.unit;
+  if (item.receive_status === "pending") {
+    return (
+      <span className="inline-flex items-center rounded-md border border-dashed border-[var(--dim)] px-1.5 py-0.5 text-xs font-medium text-[var(--dim)]">
+        {t("未到貨", "Not arrived")}
+      </span>
+    );
+  }
+  const short = item.receive_status === "short";
+  return (
+    <span
+      className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs ${
+        short ? "bg-[var(--alert)] font-medium text-white" : "border border-[var(--border)] text-[var(--text)]"
+      }`}
+    >
+      {t("實收", "Rcvd")} <span className="ml-1 font-mono font-semibold">{item.received_qty}</span>
+      {receivedUnit && <span className="ml-1">{receivedUnit}</span>}
+      {short && <span className="ml-1">{t("送少咗", "short")}</span>}
+    </span>
+  );
+}
+
+function GlobalSearch({
+  data,
+  query,
+  onOpenDay,
+}: {
+  data: AllOrders;
+  query: string;
+  onOpenDay: (tab: string, q: string) => void;
+}) {
+  const groups = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [] as ItemGroup[];
+    const map = new Map<string, ItemGroup>();
+    for (const hit of data.rows) {
+      const it = hit.item;
+      const hay = `${it.stock_code} ${it.name_zh} ${it.name_en} ${it.packing} ${it.delivery_no}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+      const k = groupKey(it);
+      const g = map.get(k);
+      if (g) g.hits.push(hit);
+      else map.set(k, { key: k, first: it, hits: [hit] });
+    }
+    // rows come newest day first (tabs sorted), so hits[0] is the latest;
+    // groups sorted by their latest day, then by code.
+    return [...map.values()].sort((a, b) => {
+      const ta = a.hits[0]?.tab ?? "";
+      const tb = b.hits[0]?.tab ?? "";
+      if (ta !== tb) return ta < tb ? 1 : -1;
+      return a.key < b.key ? -1 : 1;
+    });
+  }, [data, query]);
+
+  if (!query.trim()) {
+    return (
+      <p className="py-12 text-center text-sm text-[var(--dim)]">
+        {t(
+          `打貨品編號、中文名、英文名或者送貨單號，搵返邊日落過（已讀 ${data.days} 日）。`,
+          `Type a code, Chinese / English name or DO number to see which days it was ordered (${data.days} days loaded).`,
+        )}
+      </p>
+    );
+  }
+  if (groups.length === 0) {
+    return (
+      <p className="py-12 text-center text-sm text-[var(--dim)]">
+        {t(`${data.days} 日入面都冇落過呢隻貨。`, `Not ordered on any of the ${data.days} days.`)}
+      </p>
+    );
+  }
+  const totalHits = groups.reduce((n, g) => n + g.hits.length, 0);
+  return (
+    <>
+      <p className="pb-2 text-sm text-[var(--dim)]">
+        {t(
+          `${groups.length} 樣貨 · 共落過 ${totalHits} 次（${data.days} 日入面）`,
+          `${groups.length} items · ordered ${totalHits} times (across ${data.days} days)`,
+        )}
+        {groups.length > MAX_GROUPS &&
+          t(`，淨係顯示頭 ${MAX_GROUPS} 樣，打多啲字收窄`, `; showing the first ${MAX_GROUPS} — type more to narrow it`)}
+      </p>
+      {groups.slice(0, MAX_GROUPS).map((g) => {
+        const it = g.first;
+        const orderUnit = it.is_rmd || it.is_dragon_river ? "箱" : it.unit;
+        const days = new Set(g.hits.map((h) => h.tab)).size;
+        const total = g.hits.reduce((s, h) => s + (h.item.order_qty_num ?? 0), 0);
+        return (
+          <section key={g.key} className="mb-4 rounded-lg bg-[var(--surface)]" data-testid="global-group">
+            <div className="border-b border-[var(--border)] px-4 py-3">
+              <div className="flex items-start justify-between gap-3">
+                <span className={`text-[17px] font-semibold tracking-tight ${it.no_code ? "" : "font-mono"}`}>
+                  {it.no_code ? it.name_zh || t("（冇編號）", "(no code)") : it.stock_code}
+                </span>
+                <span className="shrink-0 text-right text-sm text-[var(--dim)]">
+                  {t(`${days} 日落過`, `ordered on ${days} day${days === 1 ? "" : "s"}`)}
+                  {total > 0 && (
+                    <>
+                      {" · "}
+                      {t("合共", "total")}{" "}
+                      <span className="font-mono font-semibold text-[var(--accent-ink)]">{fmtQty(total)}</span>
+                      {orderUnit ? ` ${orderUnit}` : ""}
+                    </>
+                  )}
+                </span>
+              </div>
+              {!it.no_code &&
+                (it.name_zh || it.name_en ? (
+                  <p className="mt-0.5 text-sm leading-snug text-[var(--dim)]">
+                    <span className="text-base font-medium text-[var(--text)]">{it.name_zh}</span>
+                    {it.name_zh && it.name_en ? " · " : ""}
+                    {it.name_en}
+                    {it.packing ? ` · ${it.packing}` : ""}
+                  </p>
+                ) : (
+                  <p className="mt-0.5 text-sm text-[var(--alert)]">{t("倉存冇呢隻", "Not in stock")}</p>
+                ))}
+            </div>
+            <ul className="divide-y divide-[var(--border)]">
+              {g.hits.map((h) => (
+                <li key={`${h.tab}-${h.item.row_number}`}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenDay(h.tab, h.item.no_code ? h.item.name_zh : h.item.stock_code)}
+                    className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-left"
+                  >
+                    <span className="font-mono text-base font-semibold text-[var(--text)]">{h.tab}</span>
+                    <span className="text-sm text-[var(--dim)]">{weekdayLabel(h.tab)}</span>
+                    {h.item.page && (
+                      <span className="text-sm text-[var(--dim)]">{t(`第 ${h.item.page} 頁`, `p. ${h.item.page}`)}</span>
+                    )}
+                    <span className="ml-auto inline-flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm">
+                        {t("落", "Ord")}{" "}
+                        <span className="font-mono font-bold text-[var(--accent-ink)]">{h.item.order_qty || "—"}</span>
+                        {orderUnit && <span className="ml-0.5 text-xs text-[var(--dim)]">{orderUnit}</span>}
+                      </span>
+                      <StatusChip item={h.item} />
+                      {h.item.delivery_no && (
+                        <span className="inline-flex items-center rounded-md border border-[var(--border)] px-1.5 py-0.5 text-xs">
+                          {t("送貨單", "DO")} <span className="ml-1 font-mono">{h.item.delivery_no}</span>
+                        </span>
+                      )}
+                      <span aria-hidden="true" className="text-[var(--dim)]">›</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
 export function App() {
   useLang();
   useDocTitle("落貨記錄", "Order Slips");
@@ -394,6 +566,9 @@ export function App() {
   const [selectedTab, setSelectedTab] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<string>("all");
+  // "day" = one order day (the original view); "all" = 全部日子搵貨.
+  const [mode, setMode] = useState<"day" | "all">("day");
+  const [globalSearch, setGlobalSearch] = useState("");
 
   const tabsQuery = useQuery({
     queryKey: ["order-tabs"],
@@ -409,6 +584,22 @@ export function App() {
     enabled: activeTab !== "",
     staleTime: STALE_MS,
   });
+
+  // Only read once 全部日子搵貨 is opened (it reads every day's tab).
+  const allQuery = useQuery({
+    queryKey: ["all-orders"],
+    queryFn: () => api.getAllOrders(),
+    enabled: mode === "all",
+    staleTime: STALE_MS,
+  });
+
+  const openDay = (tab: string, q: string) => {
+    setSelectedTab(tab);
+    setFilter("all");
+    setSearch(q);
+    setMode("day");
+    window.scrollTo(0, 0);
+  };
 
   const pages = useMemo(() => {
     const seen: string[] = [];
@@ -456,10 +647,10 @@ export function App() {
         {/* Date heading — the content itself: which day's order this is. */}
         <header className="pb-3 pt-5">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 className="font-mono text-3xl font-bold tracking-tight">
-              {activeTab || t("落貨單", "Order Slip")}
+            <h1 className={`text-3xl font-bold tracking-tight ${mode === "day" ? "font-mono" : ""}`}>
+              {mode === "all" ? t("全部日子搵貨", "Search all days") : activeTab || t("落貨單", "Order Slip")}
             </h1>
-            {activeTab && (
+            {mode === "day" && activeTab && (
               <span className="text-lg text-[var(--dim)]">
                 {weekdayLabel(activeTab)}
               </span>
@@ -478,12 +669,12 @@ export function App() {
                   forgetCache();
                   void queryClient.invalidateQueries();
                 }}
-                disabled={tabsQuery.isFetching || orderQuery.isFetching}
+                disabled={tabsQuery.isFetching || orderQuery.isFetching || allQuery.isFetching}
                 aria-label={t("重新載入", "Reload")}
                 className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold leading-none text-[var(--dim)] disabled:opacity-60"
               >
                 <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
-                  className={tabsQuery.isFetching || orderQuery.isFetching ? "animate-spin" : ""}>
+                  className={tabsQuery.isFetching || orderQuery.isFetching || allQuery.isFetching ? "animate-spin" : ""}>
                   <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
                   <path d="M13.5 2.5v3h-3" />
                 </svg>
@@ -492,7 +683,7 @@ export function App() {
               <LangToggle />
             </span>
           </div>
-          {data && (
+          {mode === "day" && data && (
             <p className="mt-2 text-sm text-[var(--dim)]">
               {t("共", "Total")}{" "}
               <span className="font-mono font-semibold text-[var(--text)]">
@@ -534,6 +725,83 @@ export function App() {
           )}
         </header>
 
+        {/* View switch: one day ↔ search every day. */}
+        <div className="pb-3">
+          <div
+            role="tablist"
+            aria-label={t("睇法", "View")}
+            className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5"
+          >
+            {(
+              [
+                ["day", t("按日睇", "By day")],
+                ["all", t("全部日子搵貨", "Search all days")],
+              ] as const
+            ).map(([m, label]) => (
+              <button
+                key={m}
+                type="button"
+                role="tab"
+                aria-selected={mode === m}
+                onClick={() => setMode(m)}
+                className={`rounded-md px-3 py-1.5 text-sm ${
+                  mode === m ? "bg-[var(--text)] font-medium text-[var(--bg)]" : "text-[var(--text)]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {mode === "all" ? (
+          <>
+            <div className="pb-3">
+              <input
+                type="search"
+                autoFocus
+                aria-label={t("全部日子搵貨", "Search all days")}
+                placeholder={t("搵編號 / 中文名 / 英文名 / 送貨單號（全部日子）", "Code / Chinese / English name / DO no. (all days)")}
+                value={globalSearch}
+                onChange={(e) => setGlobalSearch(e.target.value)}
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base text-[var(--text)] placeholder:text-[var(--dim)]"
+              />
+            </div>
+            {allQuery.isPending ? (
+              <p className="py-12 text-center text-sm text-[var(--dim)]">
+                {t("讀緊全部日子…", "Reading every day…")}
+              </p>
+            ) : allQuery.error ? (
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-6 text-center">
+                <p className="text-base font-medium">{t("連唔到 Google Sheet", "Can't reach the Google Sheet")}</p>
+                <p className="mx-auto mt-2 max-w-md text-sm text-[var(--dim)]">{String(allQuery.error.message)}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    forgetCache();
+                    void allQuery.refetch();
+                  }}
+                  className="mt-4 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white"
+                >
+                  {t("再試一次", "Try again")}
+                </button>
+              </div>
+            ) : allQuery.data ? (
+              <>
+                {allQuery.data.skipped.length > 0 && (
+                  <p className="pb-2 text-xs text-[var(--alert)]">
+                    {t(
+                      `呢幾日 tab 嘅表頭唔啱，冇搵入面：${allQuery.data.skipped.join("、")}`,
+                      `These day tabs have a wrong header and were not searched: ${allQuery.data.skipped.join(", ")}`,
+                    )}
+                  </p>
+                )}
+                <GlobalSearch data={allQuery.data} query={globalSearch} onOpenDay={openDay} />
+              </>
+            ) : null}
+          </>
+        ) : (
+        <>
         {/* Date picker — a dropdown, so the screen stays tidy as more
             order days are added to the Sheet. */}
         {tabsQuery.data && tabsQuery.data.tabs.length > 0 && (
@@ -709,6 +977,8 @@ export function App() {
               </section>
             ))}
           </>
+        )}
+        </>
         )}
 
       </main>

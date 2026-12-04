@@ -43,6 +43,18 @@ async function run(tool, input, spreadsheetId) {
       const r = await sheetsApi("GET", `${id}/values/${encodeURIComponent(input.range)}${q}`);
       return { range: r.range, values: r.values ?? [] };
     }
+    case "batch_get_values": {
+      // Many ranges in ONE Google request (values:batchGet) — 落貨記錄's
+      // 「全部日子搵貨」 reads every order-day tab this way, so a search
+      // across all days costs one read of the shared quota, not one per day.
+      const ranges = input?.ranges;
+      if (!Array.isArray(ranges) || ranges.length === 0 || ranges.length > 100 || !ranges.every((r) => typeof r === "string")) {
+        throw new HttpError(400, "tool_error", "ranges missing");
+      }
+      const q = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join("&");
+      const r = await sheetsApi("GET", `${id}/values:batchGet?${q}`);
+      return { valueRanges: (r.valueRanges ?? []).map((v) => ({ range: v.range, values: v.values ?? [] })) };
+    }
     case "get_spreadsheet": {
       const r = await sheetsApi("GET", `${id}?fields=${encodeURIComponent("sheets.properties(sheetId,title)")}`);
       return { sheets: r.sheets ?? [] };

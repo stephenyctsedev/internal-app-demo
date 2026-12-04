@@ -72,7 +72,7 @@
 // 實收數量 are written as numbers, so the Sheet's own sums count them.
 // Every write is re-read and verified before the call returns.
 
-import { a1, batchUpdate, getTabs, getValues, type Tab } from "../../shared/sheets";
+import { a1, batchGetValues, batchUpdate, getTabs, getValues, type Tab } from "../../shared/sheets";
 import { t as tr } from "../../shared/i18n";
 
 export const SPREADSHEET_ID = "DEMO_ORDERSLIP_SHEET_ID";
@@ -531,6 +531,42 @@ export const api = {
   },
 
   /**
+   * 全部日子搵貨: every order-day (date) tab at once, so the app can answer
+   * "which days did we order this item?". All date tabs are read with
+   * values:batchGet — 1 tabs read + 1 read per 50 days (+1 when the stock
+   * map is stale), never one read per day. Rows are joined against the
+   * stock Sheet exactly like getOrder. A tab whose header is not
+   * 頁／貨品編號 is skipped (and counted) instead of failing the search.
+   * Read only — nothing is written.
+   */
+  async getAllOrders() {
+    const raw = await getTabs(SPREADSHEET_ID);
+    rememberTabs(raw);
+    const dates = sortTabs(raw)
+      .map((t) => t.title)
+      .filter((t) => DATE_TAB.test(t));
+    const [values, stock] = await Promise.all([
+      dates.length > 0
+        ? batchGetValues(SPREADSHEET_ID, dates.map((t) => a1(t, `A1:J${READ_LIMIT}`)))
+        : Promise.resolve([] as string[][][]),
+      stockMap(),
+    ]);
+    const rows: Array<{ tab: string; item: OrderItem }> = [];
+    const skipped: string[] = [];
+    dates.forEach((tab, i) => {
+      let items: OrderItem[];
+      try {
+        items = parseOrder(values[i] ?? [], tab, stock);
+      } catch {
+        if ((values[i] ?? []).length > 0) skipped.push(tab);
+        return;
+      }
+      for (const item of items) rows.push({ tab, item });
+    });
+    return { days: dates.length, rows, skipped };
+  },
+
+  /**
    * Edits one existing row of an order-day tab: 落貨數量 (F), 備註 (H),
    * 實收數量 (I) and 送貨單號 (J). `original` is what the editor showed
    * when editing started; the live row must still match it exactly
@@ -706,3 +742,4 @@ export const api = {
 
 export type OrderData = Awaited<ReturnType<typeof api.getOrder>>;
 export type OrderItemType = OrderItem;
+export type AllOrders = Awaited<ReturnType<typeof api.getAllOrders>>;

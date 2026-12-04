@@ -207,11 +207,36 @@ export async function getValues(
   valueRenderOption?: "FORMULA" | "FORMATTED_VALUE" | "UNFORMATTED_VALUE",
 ): Promise<string[][]> {
   const p = await call("get_values", valueRenderOption ? { spreadsheetId, range, valueRenderOption } : { spreadsheetId, range });
-  const values = p?.values;
+  return toRows(p?.values);
+}
+
+function toRows(values: unknown): string[][] {
   if (!Array.isArray(values)) return [];
   return values.map((row: unknown) =>
     Array.isArray(row) ? row.map((c) => (c == null ? "" : String(c))) : [],
   );
+}
+
+/** Reads many ranges of one spreadsheet, results in the same order as
+ *  `ranges`. On the web build this is ONE Google request per 50 ranges
+ *  (values:batchGet, via /api/sheets batch_get_values), so reading every
+ *  tab costs a single read of the shared quota; the claude.ai connector
+ *  has no batch read, so there it falls back to one get_values each. */
+export async function batchGetValues(spreadsheetId: string, ranges: string[]): Promise<string[][][]> {
+  if (!__WEB__) {
+    const out: string[][][] = [];
+    for (const range of ranges) out.push(await getValues(spreadsheetId, range));
+    return out;
+  }
+  const CHUNK = 50;
+  const out: string[][][] = [];
+  for (let i = 0; i < ranges.length; i += CHUNK) {
+    const part = ranges.slice(i, i + CHUNK);
+    const p = await call("batch_get_values", { spreadsheetId, ranges: part });
+    const vr: any[] = Array.isArray(p?.valueRanges) ? p.valueRanges : [];
+    part.forEach((_, j) => out.push(toRows(vr[j]?.values)));
+  }
+  return out;
 }
 
 export type Tab = { sheetId: number; title: string };

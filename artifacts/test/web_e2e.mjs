@@ -216,6 +216,9 @@ check("…邀請連結 tab shows the invite form; URL keeps ?admin + #invites", 
   new URL(O.page.url()).searchParams.get("admin") === admin && new URL(O.page.url()).hash === "#invites");
 check("管理 page lists the links made so far", (await O.page.locator(".inv").count()) === 2 && (await O.page.locator("#legacy").isHidden()));
 check("管理 page: 倉庫 ticked by default, 團購 / 落貨 not", (await O.page.isChecked("input[value=stock]")) && !(await O.page.isChecked("input[value=groupbuy]")) && !(await O.page.isChecked("input[value=orderslip]")));
+check("管理 page: 落貨 is a part of 倉庫存貨 (存貨／出入記錄 + 落貨 under one heading), not an app of its own",
+  (await O.page.innerText("#f .gh")) === "倉庫存貨" && (await O.page.locator("#f .gh ~ label.chk.sub").allInnerTexts()).join("|") === "存貨／出入記錄|落貨" &&
+  (await O.page.locator('img[src="/icons/orderslip.svg"]').count()) === 0);
 await O.page.uncheck("input[value=stock]");
 await O.page.click("text=整條連結");
 check("管理 page: nothing picked → asks for an app", (await O.page.innerText("#err")).includes("最少揀一個"));
@@ -263,8 +266,8 @@ await page.screenshot({ path: new URL("web_key_register.png", import.meta.url).p
 const amRow = tab("鑰匙").grid[1];
 check("鑰匙 row: all three apps blank, 申請=倉庫, fingerprint only, 免 Passkey blank", amRow[0] === "阿明 <b>" && amRow[1] === "" && amRow[2] === "" && amRow[3] === "倉庫" &&
   amRow[5] === sha(myKey) && amRow[6] === "" && amRow[7] === "" && !JSON.stringify(win.__ss[ACCESS]).includes(myKey), JSON.stringify(amRow));
-check("owner emailed on applying: 新申請 with the apps + the link's note", emails.length === 1 && emails[0].subject.includes("阿明") && emails[0].subject.includes("新申請：倉庫") &&
-  emails[0].text.includes("未登記裝置") && emails[0].text.includes("邀請連結備註：阿明") && emails[0].text.includes(ACCESS), emails[0]?.subject);
+check("owner emailed on applying: 新申請 with the apps + the link's note", emails.length === 1 && emails[0].subject.includes("阿明") && emails[0].subject.includes("新申請：倉庫（存貨／出入記錄）") &&
+  emails[0].text.includes("「倉庫」入面「存貨／出入記錄」同「落貨」、「團購」揀") && emails[0].text.includes("未登記裝置") && emails[0].text.includes("邀請連結備註：阿明") && emails[0].text.includes(ACCESS), emails[0]?.subject);
 check("1-use link: counted, then dead", tab("邀請").grid.find((x) => x[0] === inv.stock)?.[7] === "1" && (await get(`?invite=${inv.stock}`)).status === 404);
 r = await accessReq({ action: "register", invite: inv.stock, name: "第二個人" });
 check("1-use link: a second sign-up → 404, no new row", r.status === 404 && tab("鑰匙").grid.length === 2);
@@ -461,8 +464,8 @@ check("no 落貨 yet: orderslip api → 401", r.status === 401);
   const row = tab("邀請").grid.find((x) => x[0] === invOS);
   check("落貨 invite row: 落貨 ☑ only (col I)", row[1] === "FALSE" && row[2] === "FALSE" && row[8] === "TRUE", JSON.stringify(row));
   text = await (await get(`?invite=${invOS}`)).text();
-  check("落貨 invite form lists 落貨記錄 only (+ where to find it: inside 倉庫存貨)", text.includes("落貨記錄") && text.includes("喺「倉庫存貨」app 入面") &&
-    !text.includes("團購記錄") && !/icons\/stock|icons\/groupbuy/.test(text));
+  check("落貨 invite form: 倉庫存貨 · 落貨 only (one app, its 落貨 part)", /倉庫存貨 <span class="mute">落貨<\/span>/.test(text) &&
+    !text.includes("存貨／出入記錄") && !text.includes("團購記錄") && !/icons\/(orderslip|groupbuy)\.svg/.test(text));
   await accessReq({ action: "admin-revoke", admin, code: invOS });
 }
 setLevel(1, 6, "寫入");
@@ -822,6 +825,10 @@ check("admin-list: rows + states", r.status === 200 && j.invites.length === 1 &&
     (await card.locator(".tag").count()) === 2 && t0.includes("Linux · Chrome") && t0.startsWith("阿偉") &&
     (await card.locator("button[data-act=approve]").count()) === 1 && Number(await P.innerText("#count")) >= 1, t0.replace(/\s+/g, " "));
   check("批准 tab: no fingerprints / passkey ids shown", !t0.includes(qId) && !t0.includes(devRow()[5]));
+  check("批准 tab: 倉庫 block holds two rows (存貨／出入記錄, 落貨), then 團購; no 落貨 app icon",
+    (await card.locator(".app").evaluateAll((rows) => rows.map((r) => r.className + ":" + r.querySelector(".n").firstChild.textContent))).join("|") ===
+      "app grp:倉庫|app sub:存貨／出入記錄|app sub:落貨|app:團購" &&
+    (await card.locator(".app.sub").nth(1).locator("button[data-app=orderslip]").count()) === 3 && (await card.locator('img[src="/icons/orderslip.svg"]').count()) === 0);
   await P.screenshot({ path: new URL("web_admin_people.png", import.meta.url).pathname, fullPage: true });
   let n = accessWrites.length;
   await card.locator('button[data-app=stock][data-level=write]').click();
@@ -841,7 +848,7 @@ check("admin-list: rows + states", r.status === 200 && j.invites.length === 1 &&
   check("批准 device → 裝置 B ☑ (checkbox cell); 阿偉 moves to 全部用家", devRow()[1] === "TRUE" && dw?.updateCells?.rows[0].values[0].dataValidation?.condition?.type === "BOOLEAN" &&
     (await P.locator(`#pending .person[data-id="${qId}"]`).count()) === 0, JSON.stringify(devRow()));
   const sum = await P.locator(`details.person[data-id="${qId}"] summary`).innerText();
-  check("collapsed row sums up: 倉庫 寫入 · 團購 閱讀 · 1 部", sum.includes("倉庫 寫入 · 團購 閱讀 · 1 部"), sum.replace(/\s+/g, " "));
+  check("collapsed row sums up: 倉庫（存貨 寫入）· 團購 閱讀 · 1 部", sum.includes("倉庫（存貨 寫入） · 團購 閱讀 · 1 部"), sum.replace(/\s+/g, " "));
   await Q.page.waitForSelector("a.btn.groupbuy", { timeout: 25000 }); // key page polls every 20 s
   check("阿偉's key page updated by itself: 開啟 倉庫 + 團購, 團購 只可閱讀", (await Q.page.locator("a.btn.stock").count()) === 1 && (await Q.page.innerText("body")).includes("只可閱讀"));
   const qa = { "x-app-key": qKey, cookie: await Q.cookie() };

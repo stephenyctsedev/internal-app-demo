@@ -2,7 +2,7 @@
 // person's own key page (我的鑰匙) and the owner's 管理 page (approvals +
 // invite links).
 // Plain HTML + a few lines of JS, no build.
-import { APPS, appsOnPage } from "./_lib.js";
+import { APPS, PAGE_IDS, appsOnPage } from "./_lib.js";
 import { NO_PASSKEY_DAYS } from "./_access.js";
 import { LANG_STYLE, langScript, langToggle } from "./_i18n.js";
 import { splashLinks } from "./_splash.js";
@@ -41,6 +41,8 @@ h2{font-size:17px;margin:26px 0 4px}
 select{font:inherit;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);width:100%;margin:6px 0 14px}
 .chk{display:flex;gap:10px;align-items:center;padding:6px 0;font-weight:600;cursor:pointer}
 .chk input{width:20px;height:20px;margin:0;accent-color:var(--ink)}.chk img{width:28px;height:28px;border-radius:7px}
+.gh{display:flex;gap:10px;align-items:center;padding:6px 0 2px 30px;font-weight:600}.gh img{width:28px;height:28px;border-radius:7px}
+.chk.sub{padding:4px 0 4px 68px;font-weight:500;position:relative}.chk.sub input{position:absolute;left:34px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.two label{min-width:0}
 .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.acts .btn,.acts button{padding:8px 14px}
 a.btn.wa{color:#fff;background:#1f8f4e}
@@ -66,6 +68,7 @@ button.link{background:none;border:0;padding:2px 0;font-size:13px;font-weight:60
 .person .app,.person .dv{display:flex;gap:8px;align-items:center;padding:5px 0}
 .person .app img{width:22px;height:22px;border-radius:6px;flex:none}
 .person .app .n{flex:1;min-width:0;font-weight:600;font-size:15px}
+.person .app.grp{padding-bottom:0}.person .app.sub{padding-left:30px}.person .app.sub .n{font-weight:500;font-size:14px}
 .tag{color:var(--wait);font-size:11px;margin-left:4px;vertical-align:2px}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;flex:none}
 .seg button{background:transparent;color:var(--ink);border-radius:0;padding:5px 10px;font-size:13px}
@@ -157,10 +160,13 @@ function shell(lang, title, body, script = "", head = "") {
  *  (the owner decides), so they are only shown, not chosen. */
 export function invitePage(apps, lang = "zh", inApp = null) {
   const L = (zh, en) => (lang === "en" ? en : zh);
-  const list = apps
-    .map((id) => {
-      const inside = APPS[id].page !== id ? ` <span class="mute">${esc(L(`（喺「${APPS[APPS[id].page].title}」app 入面）`, `(inside the ${APPS[APPS[id].page].titleEn} app)`))}</span>` : "";
-      return `<li><img src="/icons/${id}.svg" alt="" width="24" height="24" />${esc(L(APPS[id].title, APPS[id].titleEn))}${inside}</li>`;
+  // One line per app people see (page); a page holding more than one
+  // permission lists the parts this link covers (倉庫存貨: 存貨／出入記錄 · 落貨).
+  const list = PAGE_IDS.filter((page) => apps.some((id) => APPS[id].page === page))
+    .map((page) => {
+      const parts = appsOnPage(page).length > 1 ? appsOnPage(page).filter((id) => apps.includes(id)).map((id) => L(APPS[id].part, APPS[id].partEn)) : [];
+      const sub = parts.length ? ` <span class="mute">${esc(parts.join(L("、", ", ")))}</span>` : "";
+      return `<li><img src="/icons/${page}.svg" alt="" width="24" height="24" />${esc(L(APPS[page].title, APPS[page].titleEn))}${sub}</li>`;
     })
     .join("");
   const body = `<h1>${L("申請鑰匙", "Request a key")}</h1>
@@ -314,10 +320,18 @@ export function adminPage(lang = "zh") {
   const L = (zh, en) => (lang === "en" ? en : zh);
   const appRow = (id, on) =>
     `<label class="chk"><input type="checkbox" name="app" value="${id}"${on ? " checked" : ""} /><img src="/icons/${id}.svg" alt="" />${esc(L(APPS[id].title, APPS[id].titleEn))}</label>`;
+  // 倉庫存貨 is one app with a checkbox per part (存貨／出入記錄, 落貨).
+  const pickApps = PAGE_IDS.map((page) => {
+    const apps = appsOnPage(page);
+    if (apps.length === 1) return appRow(page, page === "stock");
+    return `<div class="gh"><img src="/icons/${page}.svg" alt="" />${esc(L(APPS[page].title, APPS[page].titleEn))}</div>${apps
+      .map((id) => `<label class="chk sub"><input type="checkbox" name="app" value="${id}"${id === "stock" ? " checked" : ""} />${esc(L(APPS[id].part, APPS[id].partEn))}</label>`)
+      .join("")}`;
+  }).join("");
   const body = `<h1>${L("管理", "Admin")}</h1>
 <div class="tabs" role="tablist"><button type="button" role="tab" id="tabPeople" data-tab="people" aria-controls="people-tab">${L("批准", "Approve")}<span class="count" id="count" hidden></span></button><button type="button" role="tab" id="tabInvites" data-tab="invites" aria-controls="invites-tab">${L("邀請連結", "Invite links")}</button></div>
 <section id="people-tab" role="tabpanel" aria-labelledby="tabPeople">
-<p class="mute">${L("每個 app 揀「閱讀」（只睇）或「寫入」（可以改），再批准佢部裝置。<span class=\"tag\">●</span> = 佢有申請。", "Pick View or Edit for each app, then approve their device. <span class=\"tag\">●</span> = they asked for it.")}</p>
+<p class="mute">${L("每樣揀「閱讀」（只睇）或「寫入」（可以改）——倉庫入面「存貨／出入記錄」同「落貨」分開揀——再批准佢部裝置。<span class=\"tag\">●</span> = 佢有申請。", "Pick View or Edit for each — inside Warehouse, Stock & log and Order slips are set separately — then approve their device. <span class=\"tag\">●</span> = they asked for it.")}</p>
 <p class="err" id="peopleErr" role="alert"></p>
 <p id="npBox" hidden></p>
 <div id="pendBox" hidden><h2>${L("等緊批准", "Waiting for approval")}</h2><div id="pending"></div></div>
@@ -331,7 +345,7 @@ export function adminPage(lang = "zh") {
 <p class="mute">${L("揀佢可以申請邊個 app，整一條新連結 WhatsApp 畀佢。佢申請咗之後，喺「批准」tab 批准佢。", "Pick which apps they can ask for, make a new link and send it to them. After they apply, approve them in the Approve tab.")}</p>
 <form id="f" class="box" novalidate>
 <b>${L("可以申請", "Can ask for")}</b>
-${appRow("stock", true)}${appRow("groupbuy", false)}${appRow("orderslip", false)}
+${pickApps}
 <label style="margin-top:10px">${L("畀邊個（可以唔填，只係俾你記）", "Who it's for (optional, just for you)")}<input type="text" name="note" maxlength="40" autocomplete="off" /></label>
 <div class="two">
 <label>${L("可以用幾多次", "Number of uses")}<select name="uses"><option value="1" selected>${L("1 次", "Once")}</option><option value="5">${L("5 次", "5 times")}</option><option value="20">${L("20 次", "20 times")}</option><option value="">${L("唔限", "No limit")}</option></select></label>
@@ -356,6 +370,10 @@ ${appRow("stock", true)}${appRow("groupbuy", false)}${appRow("orderslip", false)
   const cfg = {
     apps: Object.fromEntries(Object.keys(APPS).map((id) => [id, L(APPS[id].title, APPS[id].titleEn)])),
     short: Object.fromEntries(Object.keys(APPS).map((id) => [id, L(APPS[id].label, APPS[id].titleEn)])),
+    // pages as people see them, each with the permissions (apps) it holds
+    groups: PAGE_IDS.map((page) => ({ page, apps: appsOnPage(page) })),
+    part: Object.fromEntries(Object.keys(APPS).filter((id) => APPS[id].part).map((id) => [id, L(APPS[id].part, APPS[id].partEn)])),
+    partShort: Object.fromEntries(Object.keys(APPS).filter((id) => APPS[id].part).map((id) => [id, L(APPS[id].partShort, APPS[id].partShortEn)])),
     npDays: NO_PASSKEY_DAYS,
     m: {
       pick: L("最少揀一個 app。", "Pick at least one app."),
@@ -423,7 +441,10 @@ const C=${json(cfg)},M=C.m,admin=new URLSearchParams(location.search).get("admin
 const $=(id)=>document.getElementById(id),f=$("f"),err=$("err");
 const el=(tag,attrs={},...kids)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs))if(k==="class")e.className=v;else e.setAttribute(k,v);for(const k of kids)e.append(k);return e};
 const linkOf=(code)=>location.origin+"/?invite="+encodeURIComponent(code);
-const names=(apps)=>apps.map((a)=>C.apps[a]).join(M.sep);
+// 倉庫存貨 is one app: its parts go in brackets — 倉庫存貨（存貨／出入記錄、落貨）
+const groupsOf=(apps)=>C.groups.filter((g)=>g.apps.some((a)=>apps.includes(a)));
+const names=(apps)=>groupsOf(apps).map((g)=>g.apps.length>1?C.apps[g.page]+"（"+g.apps.filter((a)=>apps.includes(a)).map((a)=>C.part[a]).join(M.sep)+"）":C.apps[g.page]).join(M.sep);
+const icons=(apps)=>groupsOf(apps).map((g)=>el("img",{src:"/icons/"+g.page+".svg",alt:""}));
 async function call(body){let r;try{r=await fetch("/api/access",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({...body,admin})})}
 catch{throw new Error(M.offline)}const j=await r.json().catch(()=>({}));
 if(r.status===404&&!body.code&&!body.label&&!body.user&&!body.device)throw new Error(M.gone);if(!r.ok)throw Object.assign(new Error((j.error&&j.error.message)||M.fail),{status:r.status});return j}
@@ -435,7 +456,7 @@ $("copy").onclick=()=>copy(link,$("copy"));
 if(navigator.share){$("share").hidden=false;$("share").onclick=()=>navigator.share({text:M.waText.replace("{apps}",names(inv.apps)),url:link}).catch(()=>{})}
 $("out").scrollIntoView({behavior:"smooth",block:"nearest"})}
 function render(d){const list=$("list");list.replaceChildren();$("empty").hidden=d.invites.length>0;
-for(const i of d.invites){const head=el("div",{class:"head"});for(const a of i.apps)head.append(el("img",{src:"/icons/"+a+".svg",alt:""}));
+for(const i of d.invites){const head=el("div",{class:"head"},...icons(i.apps));
 head.append(el("b",{},names(i.apps)),el("span",{class:"pill "+(i.state==="ok"?"ok":"no")},M[i.state]));
 const meta=[];if(i.note)meta.push(M.forWho+i.note);meta.push(M.uses+i.used+(i.max?" / "+i.max:M.unlimited));
 meta.push(M.made+i.created);meta.push(i.expires?M.until+i.expires:M.never);
@@ -449,7 +470,7 @@ const dead=d.invites.filter((i)=>i.state!=="ok").length,cl=$("cleanup");cl.hidde
 cl.onclick=async()=>{if(!confirm(M.confirmCleanup.replace("{n}",dead)))return;cl.disabled=true;$("listErr").textContent="";
 try{await call({action:"admin-cleanup"});await load()}catch(e){$("listErr").textContent=e.message;cl.disabled=false}};
 const lg=$("legacy");lg.replaceChildren();$("legacyBox").hidden=!d.legacy.length;
-for(const o of d.legacy){const head=el("div",{class:"head"});for(const a of o.apps)head.append(el("img",{src:"/icons/"+a+".svg",alt:""}));
+for(const o of d.legacy){const head=el("div",{class:"head"},...icons(o.apps));
 head.append(el("b",{},names(o.apps)),el("span",{class:"pill no"},M.old));
 const x=el("button",{type:"button",class:"danger"},M.removeOld);
 x.onclick=async()=>{if(!confirm(M.confirmOld))return;x.disabled=true;$("listErr").textContent="";
@@ -463,12 +484,16 @@ const day=(t)=>String(t||"").slice(5); // "2026-11-27 23:46" → "11-27 23:46"
 const daysLeft=(t)=>Math.max(1,Math.ceil((Date.parse(String(t).replace(" ","T")+":00Z")+5*3600e3-Date.now())/864e5));
 const npPill=(p)=>p.noPasskey?[el("span",{class:"pill warn",title:M.npTill.replace("{t}",p.noPasskeyUntil)},M.np)]:p.noPasskeyUntil?[el("span",{class:"pill old"},M.npOldPill)]:[];
 function personBody(p,card){const kids=[];
-for(const a of Object.keys(C.apps)){const seg=el("div",{class:"seg",role:"group","aria-label":C.apps[a]});
+const segOf=(a,label)=>{const seg=el("div",{class:"seg",role:"group","aria-label":label});
 for(const[v,t]of[[null,M.none],["read",M.read],["write",M.write]]){const on=lv(p,a)===v;
 const b=el("button",{type:"button",class:on?"on":"","aria-pressed":String(on),"data-app":a,"data-level":v??""},t);
-b.onclick=()=>{if(lv(p,a)!==v)act(card,{action:"admin-set-level",user:p.id,app:a,level:v})};seg.append(b)}
-const n=el("span",{class:"n"},C.short[a]);if(p.requested[a])n.append(el("span",{class:"tag",title:M.askedFor,"aria-label":M.askedFor},"●"));
-kids.push(el("div",{class:"app"},el("img",{src:"/icons/"+a+".svg",alt:""}),n,seg))}
+b.onclick=()=>{if(lv(p,a)!==v)act(card,{action:"admin-set-level",user:p.id,app:a,level:v})};seg.append(b)}return seg};
+const nameOf=(a,text)=>{const n=el("span",{class:"n"},text);if(p.requested[a])n.append(el("span",{class:"tag",title:M.askedFor,"aria-label":M.askedFor},"●"));return n};
+// One block per app people see; 倉庫 has a row per part (存貨／出入記錄, 落貨).
+for(const g of C.groups){const icon=el("img",{src:"/icons/"+g.page+".svg",alt:""});
+if(g.apps.length===1){const a=g.apps[0];kids.push(el("div",{class:"app"},icon,nameOf(a,C.short[a]),segOf(a,C.apps[a])));continue}
+kids.push(el("div",{class:"app grp"},icon,el("span",{class:"n"},C.short[g.page])));
+for(const a of g.apps)kids.push(el("div",{class:"app sub"},nameOf(a,C.part[a]),segOf(a,C.apps[g.page]+" · "+C.part[a])))}
 {const seg=el("div",{class:"seg",role:"group","aria-label":M.np});
 for(const d of [0,...C.npDays]){const on=!d&&!p.noPasskey;
 const b=el("button",{type:"button",class:on?"on":"","aria-pressed":String(on),"data-np":String(d)},d?M.npN.replace("{d}",d):M.npOff);
@@ -490,7 +515,9 @@ return el("div",{class:"head"},...(named?[el("b",{},p.name||M.noName)]:[]),...(n
 function personCard(p){if(p.pending){const card=el("div",{class:"box person wait","data-id":p.id});card.append(personHead(p,card),...personBody(p,card));return card}
 const card=el("details",{class:"person","data-id":p.id});if(opened.has(p.id))card.open=true;
 card.ontoggle=()=>{card.open?opened.add(p.id):opened.delete(p.id)};
-const lvl=Object.keys(C.apps).filter((a)=>lv(p,a)).map((a)=>C.short[a]+" "+(lv(p,a)==="write"?M.write:M.read)).join(" · ")||M.noApps;
+const lvName=(a)=>lv(p,a)==="write"?M.write:M.read;
+const lvl=C.groups.map((g)=>{const on=g.apps.filter((a)=>lv(p,a));if(!on.length)return"";
+return g.apps.length>1?C.short[g.page]+"（"+on.map((a)=>C.partShort[a]+" "+lvName(a)).join(M.sep)+"）":C.short[g.page]+" "+lvName(g.apps[0])}).filter(Boolean).join(" · ")||M.noApps;
 card.append(el("summary",{},el("b",{},p.name||M.noName),...npPill(p),el("span",{class:"sum"},lvl+" · "+M.nDevices.replace("{n}",p.devices.length))),personHead(p,card,false),...personBody(p,card));return card}
 function renderPeople(list){people=list;const pend=list.filter((p)=>p.pending),rest=list.filter((p)=>!p.pending);
 const np=list.filter((p)=>p.noPasskey);$("npBox").hidden=!np.length;

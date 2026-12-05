@@ -41,7 +41,7 @@
 // for a limited time (7 / 30 / 90 days): once H is past, they're back to
 // needing a passkey without anyone having to remember to switch it off.
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { APPS, HttpError, sheetsApi } from "./_lib.js";
+import { APPS, HttpError, PAGE_IDS, appsOnPage, sheetsApi } from "./_lib.js";
 import { ALGS, cookieName, readCookie, sessionCred } from "./_passkey.js";
 
 export const KEYS_TAB = "鑰匙";
@@ -548,7 +548,22 @@ const randomCode = (n) => {
 export const newInviteCode = () => randomCode(16);
 export const newAdminCode = () => randomCode(24);
 
+// Written to 鑰匙 D 申請 and read back by label (倉庫 / 團購 / 落貨): keep as is.
 const appsText = (flags) => Object.keys(APPS).filter((a) => flags[a]).map((a) => APPS[a].label).join("、");
+/** For the owner's emails: apps as people see them, 落貨 inside 倉庫 —
+ *  e.g. 倉庫（存貨／出入記錄、落貨）、團購. */
+const appsEmailText = (flags) =>
+  PAGE_IDS.filter((page) => appsOnPage(page).some((a) => flags[a]))
+    .map((page) => {
+      const apps = appsOnPage(page);
+      return apps.length > 1 ? `${APPS[page].label}（${apps.filter((a) => flags[a]).map((a) => APPS[a].part).join("、")}）` : APPS[page].label;
+    })
+    .join("、");
+/** Where to pick 閱讀／寫入 on the admin page, e.g. 「倉庫」入面「存貨／出入記錄」同「落貨」、「團購」. */
+const PICK_WHERE = PAGE_IDS.map((page) => {
+  const apps = appsOnPage(page);
+  return apps.length > 1 ? `「${APPS[page].label}」入面${apps.map((a) => `「${APPS[a].part}」`).join("同")}` : `「${APPS[page].label}」`;
+}).join("、");
 
 /** Invite link → new pending person, asking for the apps that invite
  *  covers. Returns their key (shown once). */
@@ -594,13 +609,13 @@ export async function register(invite, rawName) {
   await batch(id, requests);
   forgetCache();
   // Email now, and again once they register a device (see addDevice).
-  await notifyOwner(`${clean(name)} 新申請：${appsText(want)}`, [
-    `${clean(name)} 用邀請連結申請咗 key：${appsText(want)}`,
+  await notifyOwner(`${clean(name)} 新申請：${appsEmailText(want)}`, [
+    `${clean(name)} 用邀請連結申請咗 key：${appsEmailText(want)}`,
     ...(inv.note ? [`邀請連結備註：${clean(inv.note)}`] : []),
     `時間（Winnipeg）：${winnipegNow()}`,
     "",
     `佢仲未登記裝置；佢喺部機撳「登記呢部裝置」之後你會再收到一封 email。`,
-    `批准：開管理頁「批准」tab，佢嗰格「${Object.values(APPS).map((a) => a.label).join("」／「")}」揀「${LEVELS.read}」（只可以睇）或者「${LEVELS.write}」（可以改），裝置登記咗之後再撳「批准」。`,
+    `批准：開管理頁「批准」tab，佢嗰格${PICK_WHERE}揀「${LEVELS.read}」（只可以睇）或者「${LEVELS.write}」（可以改），裝置登記咗之後再撳「批准」。`,
     `（或者喺鑰匙簿：「鑰匙」tab 佢嗰行揀「${LEVELS.read}」／「${LEVELS.write}」，「裝置」tab 剔「批准」。）`,
     `如果你唔認識呢個人（例如條連結畀咗人），可以刪咗「鑰匙」嗰行。`,
   ]);
@@ -860,7 +875,7 @@ export async function addDevice(user, reg, label) {
   ]);
   forgetCache();
   const isNew = mine.length === 0 && !user.ok.stock && !user.ok.groupbuy && !user.ok.orderslip;
-  const wants = appsText(user.requested) || "（未有）";
+  const wants = appsEmailText(user.requested) || "（未有）";
   await notifyOwner(
     `${clean(user.name)} 新裝置：${clean(label)}`,
     [
@@ -869,7 +884,7 @@ export async function addDevice(user, reg, label) {
       `時間（Winnipeg）：${winnipegNow()}`,
       "",
       isNew
-        ? `批准：開管理頁「批准」tab，「${Object.values(APPS).map((a) => a.label).join("」／「")}」揀「${LEVELS.read}」或者「${LEVELS.write}」，再撳呢部裝置嘅「批准」。（或者喺鑰匙簿「鑰匙」tab 揀，「裝置」tab 剔「批准」。）`
+        ? `批准：開管理頁「批准」tab，${PICK_WHERE}揀「${LEVELS.read}」或者「${LEVELS.write}」，再撳呢部裝置嘅「批准」。（或者喺鑰匙簿「鑰匙」tab 揀，「裝置」tab 剔「批准」。）`
         : `批准呢部裝置：開管理頁「批准」tab 撳「批准」，或者喺鑰匙簿「裝置」tab 剔「批准」。`,
       `如果唔係佢本人（例如條連結畀咗人），唔好批准，喺管理頁撳「刪除」（或者刪咗「裝置」嗰行）。`,
     ],

@@ -97,7 +97,7 @@ const card = (page, no) => page.locator("li.rounded-2xl", { hasText: `#${no}` })
   await page.waitForTimeout(500);
   g = await grid(page);
   check("pickup still works, J kept", g[5][7] === "TRUE" && g[5][9] === "keep", JSON.stringify(g[5]));
-  await page.screenshot({ path: "gb_note.png" });
+  await page.screenshot({ path: new URL("gb_note.png", import.meta.url).pathname }); // test/*.png is gitignored
   check("no page errors", errs.length === 0, JSON.stringify(errs));
   await page.close();
 }

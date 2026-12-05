@@ -19,6 +19,12 @@
   --font-mono-num: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 }
 
+/* One set of tokens for every section (存貨、出入記錄、落貨).
+   --accent      orange fill (buttons, active chips / tabs)
+   --accent-ink  text ON the orange fill
+   --accent-text orange used AS text on --bg / --surface (readable)
+   --accent-soft faint orange wash (selected rows)
+   --bad / --good with -ink (text on them) and -bg (faint wash). */
 :root {
   color-scheme: light dark;
   --bg: #f7f7f5;
@@ -29,11 +35,15 @@
   --border: #e7e5e4;
   --accent: #ea580c;
   --accent-ink: #ffffff;
+  --accent-text: #c2410c;
+  --accent-soft: #fff1e6;
   --good: #15803d;
   --bad: #dc2626;
   --good-ink: #ffffff;
   --bad-ink: #ffffff;
-  --radius: 10px;
+  --good-bg: #ecf7ef;
+  --bad-bg: #fdecec;
+  --radius: 12px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -46,10 +56,22 @@
     --border: #37322e;
     --accent: #f97316;
     --accent-ink: #1c1005;
+    --accent-text: #fb923c;
+    --accent-soft: #2c1d12;
     --good: #4ade80;
     --bad: #f87171;
     --good-ink: #052e16;
     --bad-ink: #450a0a;
+    --good-bg: #142a1b;
+    --bad-bg: #3a1d1b;
+  }
+}
+
+/* Chip rows scroll sideways on a phone without a scrollbar. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
   }
 }
 

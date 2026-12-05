@@ -110,7 +110,15 @@ function webFriendly(status: number, e: any): string {
   }
 }
 
-async function webCall(tool: string, input: unknown, write: boolean): Promise<any> {
+/** Which permission a Sheets call is made under (web build): the server
+ *  checks this person's 閱讀／寫入 for that app and which Sheet(s) the app
+ *  may touch. One page can hold more than one app — the 倉庫 page has the
+ *  倉庫 sections (app "stock") and the 落貨 section (app "orderslip") —
+ *  so each data layer names its own app instead of taking ?app= from the
+ *  URL. The claude.ai artifact build ignores it. */
+export type AppId = "stock" | "groupbuy" | "orderslip";
+
+async function webCall(app: AppId, tool: string, input: unknown, write: boolean): Promise<any> {
   const q = new URLSearchParams(location.search);
   let attempt = 0;
   for (;;) {
@@ -119,7 +127,7 @@ async function webCall(tool: string, input: unknown, write: boolean): Promise<an
       res = await fetch("/api/sheets", {
         method: "POST",
         headers: { "content-type": "application/json", "x-app-key": q.get("key") ?? "" },
-        body: JSON.stringify({ app: q.get("app") ?? "", tool, input }),
+        body: JSON.stringify({ app, tool, input }),
         cache: "no-store",
       });
     } catch {
@@ -147,7 +155,7 @@ async function webCall(tool: string, input: unknown, write: boolean): Promise<an
   }
 }
 
-async function rawCall(tool: string, input: unknown, write: boolean): Promise<any> {
+async function rawCall(app: AppId, tool: string, input: unknown, write: boolean): Promise<any> {
   // Portfolio demo build: sample data in this browser, no Google Sheets.
   if (__DEMO__) {
     try {
@@ -156,7 +164,7 @@ async function rawCall(tool: string, input: unknown, write: boolean): Promise<an
       throw new Error(tr("示範資料出錯：", "Demo data error: ") + String(e?.message ?? e).slice(0, 200));
     }
   }
-  if (__WEB__) return webCall(tool, input, write);
+  if (__WEB__) return webCall(app, tool, input, write);
   const mcp = await getMcp();
   if (!mcp) {
     throw new Error(tr("呢個檢視方式用唔到 Google Sheets — 請喺 claude.ai 入面開返呢個頁面。", "Google Sheets isn't available in this view — open this page inside claude.ai."));
@@ -181,14 +189,14 @@ async function rawCall(tool: string, input: unknown, write: boolean): Promise<an
 // The first call may open a consent prompt: run it alone, then release the
 // rest, so parallel first calls don't fight over that one prompt.
 let gate: Promise<unknown> | null = null;
-async function call(tool: string, input: unknown, write = false): Promise<any> {
+async function call(app: AppId, tool: string, input: unknown, write = false): Promise<any> {
   if (!gate) {
-    const p = rawCall(tool, input, write);
+    const p = rawCall(app, tool, input, write);
     gate = p.catch(() => undefined);
     return p;
   }
   await gate;
-  return rawCall(tool, input, write);
+  return rawCall(app, tool, input, write);
 }
 
 /** A1 range for a tab, quoted so names with spaces / dashes work. */
@@ -201,12 +209,13 @@ export function a1(tab: string, range: string): string {
  *  備註 column this way, so the automatic 倉存冇呢隻 marker is never
  *  mistaken for editable text. The web server passes it through as-is;
  *  other callers ignore it. */
-export async function getValues(
+async function getValues(
+  app: AppId,
   spreadsheetId: string,
   range: string,
   valueRenderOption?: "FORMULA" | "FORMATTED_VALUE" | "UNFORMATTED_VALUE",
 ): Promise<string[][]> {
-  const p = await call("get_values", valueRenderOption ? { spreadsheetId, range, valueRenderOption } : { spreadsheetId, range });
+  const p = await call(app, "get_values", valueRenderOption ? { spreadsheetId, range, valueRenderOption } : { spreadsheetId, range });
   return toRows(p?.values);
 }
 
@@ -222,17 +231,17 @@ function toRows(values: unknown): string[][] {
  *  (values:batchGet, via /api/sheets batch_get_values), so reading every
  *  tab costs a single read of the shared quota; the claude.ai connector
  *  has no batch read, so there it falls back to one get_values each. */
-export async function batchGetValues(spreadsheetId: string, ranges: string[]): Promise<string[][][]> {
+async function batchGetValues(app: AppId, spreadsheetId: string, ranges: string[]): Promise<string[][][]> {
   if (!__WEB__) {
     const out: string[][][] = [];
-    for (const range of ranges) out.push(await getValues(spreadsheetId, range));
+    for (const range of ranges) out.push(await getValues(app, spreadsheetId, range));
     return out;
   }
   const CHUNK = 50;
   const out: string[][][] = [];
   for (let i = 0; i < ranges.length; i += CHUNK) {
     const part = ranges.slice(i, i + CHUNK);
-    const p = await call("batch_get_values", { spreadsheetId, ranges: part });
+    const p = await call(app, "batch_get_values", { spreadsheetId, ranges: part });
     const vr: any[] = Array.isArray(p?.valueRanges) ? p.valueRanges : [];
     part.forEach((_, j) => out.push(toRows(vr[j]?.values)));
   }
@@ -241,8 +250,8 @@ export async function batchGetValues(spreadsheetId: string, ranges: string[]): P
 
 export type Tab = { sheetId: number; title: string };
 
-export async function getTabs(spreadsheetId: string): Promise<Tab[]> {
-  const p = await call("get_spreadsheet", {
+async function getTabs(app: AppId, spreadsheetId: string): Promise<Tab[]> {
+  const p = await call(app, "get_spreadsheet", {
     spreadsheetId,
     fields: ["sheets.properties.sheetId", "sheets.properties.title"],
   });
@@ -294,7 +303,24 @@ export function deleteRows(sheetId: number, row1: number) {
   };
 }
 
-export async function batchUpdate(spreadsheetId: string, requests: unknown[]): Promise<void> {
+async function batchUpdate(app: AppId, spreadsheetId: string, requests: unknown[]): Promise<void> {
   if (requests.length === 0) return;
-  await call("update_spreadsheet", { spreadsheetId, requests }, true);
+  await call(app, "update_spreadsheet", { spreadsheetId, requests }, true);
+}
+
+/** The read / write calls, made under one app's permission:
+ *  `const { getValues, batchUpdate } = sheetsFor("stock");` */
+export function sheetsFor(app: AppId) {
+  return {
+    /** Reads values; with valueRenderOption="FORMULA" a formula cell comes
+     *  back as its formula text (see the note on getValues above). */
+    getValues: (
+      spreadsheetId: string,
+      range: string,
+      valueRenderOption?: "FORMULA" | "FORMATTED_VALUE" | "UNFORMATTED_VALUE",
+    ) => getValues(app, spreadsheetId, range, valueRenderOption),
+    batchGetValues: (spreadsheetId: string, ranges: string[]) => batchGetValues(app, spreadsheetId, ranges),
+    getTabs: (spreadsheetId: string) => getTabs(app, spreadsheetId),
+    batchUpdate: (spreadsheetId: string, requests: unknown[]) => batchUpdate(app, spreadsheetId, requests),
+  };
 }

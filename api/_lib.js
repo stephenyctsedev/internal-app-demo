@@ -2,17 +2,24 @@
 // are not routes).
 import { createSign } from "node:crypto";
 
-/** ?app= → which Google Sheet that page may touch. */
+/** ?app= → which Google Sheet that app may touch, and which built page
+ *  (PAGES key) shows it. An app is a permission (its own 閱讀／寫入 column
+ *  in the 鑰匙簿); a page can hold more than one: 落貨 lives inside the
+ *  倉庫 page as its own section, still approved separately. `part` is
+ *  what the app is called inside that page. */
 export const APPS = {
-  stock: { spreadsheetId: "DEMO_WAREHOUSE_SHEET_ID", label: "倉庫", title: "倉庫存貨", titleEn: "Warehouse Stock" },
-  groupbuy: { spreadsheetId: "DEMO_GROUPBUY_SHEET_ID", label: "團購", title: "團購記錄", titleEn: "Group Buy" },
+  stock: { spreadsheetId: "DEMO_WAREHOUSE_SHEET_ID", label: "倉庫", title: "倉庫存貨", titleEn: "Warehouse Stock", page: "stock", part: "存貨／出入記錄", partEn: "Stock & log" },
+  groupbuy: { spreadsheetId: "DEMO_GROUPBUY_SHEET_ID", label: "團購", title: "團購記錄", titleEn: "Group Buy", page: "groupbuy" },
   // 落貨記錄 reads TWO Sheets: it writes only its own order Sheet, but
   // joins each 貨品編號 live against the 倉庫存貨 Sheet (Sheet1) for
   // 中文名 / 英文名 / 包裝/規格 / 單位. The join Sheet is read-only:
   // api/sheets.js allows get_values / get_spreadsheet on it, never a
-  // write. See artifacts/orderslip/src/api.ts for the join itself.
-  orderslip: { spreadsheetId: "DEMO_ORDERSLIP_SHEET_ID", label: "落貨", title: "落貨記錄", titleEn: "Order Slips", joinSpreadsheetId: "DEMO_WAREHOUSE_SHEET_ID" },
+  // write. See artifacts/warehouse/src/orders/api.ts for the join itself.
+  orderslip: { spreadsheetId: "DEMO_ORDERSLIP_SHEET_ID", label: "落貨", title: "落貨記錄", titleEn: "Order Slips", joinSpreadsheetId: "DEMO_WAREHOUSE_SHEET_ID", page: "stock", part: "落貨", partEn: "Order slips" },
 };
+
+/** The apps one page holds, in APPS order (e.g. "stock" → stock, orderslip). */
+export const appsOnPage = (page) => Object.keys(APPS).filter((a) => APPS[a].page === page);
 
 export const RATE_LIMITED = "Google Sheet 每分鐘讀寫次數到咗上限，請等一分鐘再試。";
 

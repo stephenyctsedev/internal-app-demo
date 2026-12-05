@@ -2,7 +2,7 @@
 // person's own key page (我的鑰匙) and the owner's 管理 page (approvals +
 // invite links).
 // Plain HTML + a few lines of JS, no build.
-import { APPS } from "./_lib.js";
+import { APPS, appsOnPage } from "./_lib.js";
 import { NO_PASSKEY_DAYS } from "./_access.js";
 import { LANG_STYLE, langScript, langToggle } from "./_i18n.js";
 import { splashLinks } from "./_splash.js";
@@ -24,6 +24,7 @@ h1{font-size:22px;margin:0 0 4px}p{margin:0 0 12px}.mute{color:var(--mute);font-
 .pill{display:inline-block;font-size:13px;padding:2px 8px;border-radius:99px}
 .pill.ok{color:var(--ok);background:var(--ok-bg)}.pill.wait{color:var(--wait);background:var(--wait-bg)}.pill.no{color:var(--mute);border:1px solid var(--line)}
 .pill.warn{color:var(--err);border:1px solid var(--err);font-weight:600}
+.part{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:4px}.part>span:first-child{font-size:13px;color:var(--mute);min-width:5.5em}
 a.btn,button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:10px 16px;cursor:pointer;text-decoration:none;color:var(--bg);background:var(--ink);white-space:nowrap}
 a.btn.stock{color:#fff;background:var(--stock)}a.btn.groupbuy{color:#fff;background:var(--groupbuy)}a.btn.orderslip{color:#fff;background:var(--orderslip)}
 button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
@@ -157,7 +158,10 @@ function shell(lang, title, body, script = "", head = "") {
 export function invitePage(apps, lang = "zh", inApp = null) {
   const L = (zh, en) => (lang === "en" ? en : zh);
   const list = apps
-    .map((id) => `<li><img src="/icons/${id}.svg" alt="" width="24" height="24" />${esc(L(APPS[id].title, APPS[id].titleEn))}</li>`)
+    .map((id) => {
+      const inside = APPS[id].page !== id ? ` <span class="mute">${esc(L(`（喺「${APPS[APPS[id].page].title}」app 入面）`, `(inside the ${APPS[APPS[id].page].titleEn} app)`))}</span>` : "";
+      return `<li><img src="/icons/${id}.svg" alt="" width="24" height="24" />${esc(L(APPS[id].title, APPS[id].titleEn))}${inside}</li>`;
+    })
     .join("");
   const body = `<h1>${L("申請鑰匙", "Request a key")}</h1>
 <p class="mute">${L("填好之後，管理員批准咗你先用得。", "Fill this in; you can use it once the admin approves.")}</p>
@@ -195,16 +199,24 @@ export function keyPage(user, key, device, passkey, lang = "zh", inApp = null) {
   const L = (zh, en) => (lang === "en" ? en : zh);
   const k = encodeURIComponent(key);
   const shown = Object.keys(APPS).filter((id) => user.ok[id] || user.requested[id]);
-  const cards = shown
-    .map((id) => {
-      const open = user.ok[id] && device === "approved";
-      const right = open ? `<a class="btn ${id}" href="/?app=${id}&amp;key=${esc(k)}">${L("開啟", "Open")}</a>` : "";
-      const pill = user.ok[id]
-        ? `<span class="pill ok">${L("已批准", "Approved")}</span> <span class="pill no">${
-            user.level[id] === "write" ? L("可以改", "Can edit") : L("只可閱讀", "View only")
-          }</span>`
-        : `<span class="pill wait">${L("等緊批准", "Waiting for approval")}</span>`;
-      return `<div class="card"><img src="/icons/${id}.svg" alt="" /><div class="t"><b>${esc(L(APPS[id].title, APPS[id].titleEn))}</b>${pill}</div>${right}</div>`;
+  const pill = (id) =>
+    user.ok[id]
+      ? `<span class="pill ok">${L("已批准", "Approved")}</span> <span class="pill no">${
+          user.level[id] === "write" ? L("可以改", "Can edit") : L("只可閱讀", "View only")
+        }</span>`
+      : `<span class="pill wait">${L("等緊批准", "Waiting for approval")}</span>`;
+  // One card per page (app icon on the home screen). The 倉庫 page holds
+  // 倉庫 and 落貨, each approved on its own, so that card lists both.
+  const cards = [...new Set(shown.map((id) => APPS[id].page))]
+    .map((page) => {
+      const apps = appsOnPage(page).filter((id) => shown.includes(id));
+      const openApp = device === "approved" ? apps.find((id) => user.ok[id]) : undefined;
+      const right = openApp ? `<a class="btn ${page}" href="/?app=${openApp}&amp;key=${esc(k)}">${L("開啟", "Open")}</a>` : "";
+      const status =
+        appsOnPage(page).length > 1
+          ? apps.map((id) => `<span class="part"><span>${esc(L(APPS[id].part, APPS[id].partEn))}</span>${pill(id)}</span>`).join("")
+          : pill(apps[0]);
+      return `<div class="card"><img src="/icons/${page}.svg" alt="" /><div class="t"><b>${esc(L(APPS[page].title, APPS[page].titleEn))}</b>${status}</div>${right}</div>`;
     })
     .join("");
   const hasDevices = passkey.creds.length > 0;

@@ -1,14 +1,17 @@
-// GET /?app=stock|groupbuy&key=… → the app page, only if this person is
-//     set to 閱讀／寫入 for that app in 鑰匙 AND this device's passkey
-//     session is ticked in 裝置. The page is told which (a <meta> tag), so
-//     a 閱讀 person sees no editing buttons; api/sheets.js enforces it.
+// GET /?app=stock|orderslip|groupbuy&key=… → the app page, only if this
+//     person is set to 閱讀／寫入 for that app in 鑰匙 AND this device's
+//     passkey session is ticked in 裝置. The page is told which (<meta>
+//     tags), so a 閱讀 person sees no editing buttons; api/sheets.js
+//     enforces it. 倉庫 and 落貨 are ONE page (PAGES.stock) with a section
+//     each: ?app=stock and ?app=orderslip both open it (on that section)
+//     for anyone set to either, and it shows only the sections they have.
 // GET /?key=…    (or anything short of that) → 我的鑰匙 page, which
 //     registers / unlocks this device with a passkey.
 // GET /?invite=… → the 申請 form for the app(s) that invite link covers.
 // GET /?admin=…  → the owner's 管理 page (管理碼 in 設定): pick apps → a new
 //     invite link to share; see / stop existing links.
 // Anything else → the text-free dead page.
-import { APPS, securityHeaders } from "./_lib.js";
+import { APPS, appsOnPage, securityHeaders } from "./_lib.js";
 import { deviceState, devicesOf, findInvite, findUser, isAdmin } from "./_access.js";
 import { newChallenge, siteOf } from "./_passkey.js";
 import { adminPage, inAppOf, invitePage, keyPage } from "./_ui.js";
@@ -37,9 +40,26 @@ svg{width:min(320px,80vw);height:auto}</style></head>
 </svg></body></html>`;
 
 /** The built page + <meta name="app-access" content="read|write"> (read by
- *  artifacts/shared/access.ts). */
+ *  artifacts/shared/access.ts) — for a page that holds one app. */
 export const withLevel = (page, level) =>
   page.replace("</head>", `<meta name="app-access" content="${level === "write" ? "write" : "read"}" />\n</head>`);
+
+/** A page that holds several apps (倉庫 + 落貨): one tag per app,
+ *  <meta name="app-access-<app>" content="read|write|none">. */
+export const withLevels = (page, apps, levels) =>
+  page.replace(
+    "</head>",
+    apps.map((a) => `<meta name="app-access-${a}" content="${levels[a] === "write" ? "write" : levels[a] === "read" ? "read" : "none"}" />\n`).join("") + "</head>",
+  );
+
+/** The page ?app= opens for this person, or null if they have none of
+ *  the apps on it. */
+export function pageFor(app, levels) {
+  const page = APPS[app].page;
+  const apps = appsOnPage(page);
+  if (!apps.some((a) => levels[a])) return null;
+  return apps.length > 1 ? withLevels(PAGES[page], apps, levels) : withLevel(PAGES[page], levels[app]);
+}
 
 async function route(q, req) {
   const app = q.get("app");
@@ -56,7 +76,8 @@ async function route(q, req) {
   const user = await findUser(key);
   if (!user) return null;
   const device = await deviceState(user, req.headers.cookie);
-  if (app && user.level[app] && device === "approved") return [200, withLevel(PAGES[app], user.level[app])];
+  const page = app && device === "approved" ? pageFor(app, user.level) : null;
+  if (page) return [200, page];
   const site = siteOf(req);
   const creds = (await devicesOf(user)).map((d) => d.credId);
   const passkey = {

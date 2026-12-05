@@ -72,8 +72,13 @@
 // 實收數量 are written as numbers, so the Sheet's own sums count them.
 // Every write is re-read and verified before the call returns.
 
-import { a1, batchGetValues, batchUpdate, getTabs, getValues, type Tab } from "../../shared/sheets";
-import { t as tr } from "../../shared/i18n";
+import { a1, sheetsFor, type Tab } from "../../../shared/sheets";
+import { t as tr } from "../../../shared/i18n";
+
+// Every call — the 落貨單 Sheet AND the read-only stock-Sheet join — is
+// made under the 落貨 permission (app "orderslip"), so a person with 落貨
+// but not 倉庫 still gets names, and 落貨 閱讀 still can't write here.
+const { batchGetValues, batchUpdate, getTabs, getValues } = sheetsFor("orderslip");
 
 export const SPREADSHEET_ID = "DEMO_ORDERSLIP_SHEET_ID";
 export const SHEET_URL =

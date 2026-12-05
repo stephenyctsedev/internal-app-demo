@@ -97,7 +97,9 @@ const check = (name, ok, extra = "") => {
 };
 const { forgetCache, winnipegAt } = await import("../../api/_access.js");
 const { PAGES } = await import("../../api/_pages.js");
-const { withLevel } = await import("../../api/app.js");
+const { withLevel, withLevels } = await import("../../api/app.js");
+// The 倉庫 page holds two apps (倉庫 + 落貨): one <meta> level tag each.
+const whPage = (stock, orderslip) => withLevels(PAGES.stock, ["stock", "orderslip"], { stock, orderslip });
 const { createHash } = await import("node:crypto");
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const tab = (t) => win.__ss[ACCESS].tabs.find((x) => x.title === t);
@@ -256,7 +258,7 @@ const mk = encodeURIComponent(myKey);
 check("got a long random key", /^[A-Za-z0-9_-]{32}$/.test(myKey), myKey);
 let body = await page.innerText("body");
 check("key page: asks to register this device; 倉庫 等緊批准; no 開啟", body.includes("登記呢部裝置") && body.includes("阿明 <b>") &&
-  /倉庫存貨\s*等緊批准/.test(body) && !body.includes("團購") && (await page.locator("#unlock").count()) === 0 && (await page.locator("a.btn").count()) === 0, body.replace(/\s+/g, " "));
+  /倉庫存貨\s*存貨／出入記錄\s*等緊批准/.test(body) && !body.includes("團購") && (await page.locator("#unlock").count()) === 0 && (await page.locator("a.btn").count()) === 0, body.replace(/\s+/g, " "));
 await page.screenshot({ path: new URL("web_key_register.png", import.meta.url).pathname });
 const amRow = tab("鑰匙").grid[1];
 check("鑰匙 row: all three apps blank, 申請=倉庫, fingerprint only, 免 Passkey blank", amRow[0] === "阿明 <b>" && amRow[1] === "" && amRow[2] === "" && amRow[3] === "倉庫" &&
@@ -318,8 +320,8 @@ await page.reload();
 check("key page: 開啟 倉庫", (await page.getAttribute("a.btn.stock", "href")) === `/?app=stock&key=${mk}` && !(await page.innerText("body")).includes("登記呢部裝置"));
 await page.screenshot({ path: new URL("web_key.png", import.meta.url).pathname });
 r = await get(`?app=stock&key=${mk}`, { cookie: ckA });
-check("approved: stock app opens, told 寫入", r.status === 200 && (await r.text()) === withLevel(PAGES.stock, "write") &&
-  withLevel(PAGES.stock, "write").includes('<meta name="app-access" content="write" />'));
+check("approved: stock app opens, told 倉庫 寫入 / 落貨 none", r.status === 200 && (await r.text()) === whPage("write", null) &&
+  whPage("write", null).includes('<meta name="app-access-stock" content="write" />') && whPage("write", null).includes('<meta name="app-access-orderslip" content="none" />'));
 r = await get(`?app=stock&key=${mk}`);
 check("…but not without this device's cookie", (await r.text()).includes("確認呢部裝置"));
 r = await sheetsReq({ "x-app-key": myKey, cookie: ckA }, { app: "stock", tool: "get_spreadsheet", input: { spreadsheetId: WH } });
@@ -459,20 +461,21 @@ check("no 落貨 yet: orderslip api → 401", r.status === 401);
   const row = tab("邀請").grid.find((x) => x[0] === invOS);
   check("落貨 invite row: 落貨 ☑ only (col I)", row[1] === "FALSE" && row[2] === "FALSE" && row[8] === "TRUE", JSON.stringify(row));
   text = await (await get(`?invite=${invOS}`)).text();
-  check("落貨 invite form lists 落貨記錄 only", text.includes("落貨記錄") && !text.includes("倉庫存貨") && !text.includes("團購記錄"));
+  check("落貨 invite form lists 落貨記錄 only (+ where to find it: inside 倉庫存貨)", text.includes("落貨記錄") && text.includes("喺「倉庫存貨」app 入面") &&
+    !text.includes("團購記錄") && !/icons\/stock|icons\/groupbuy/.test(text));
   await accessReq({ action: "admin-revoke", admin, code: invOS });
 }
 setLevel(1, 6, "寫入");
 text = await (await get(`?key=${mk}`, { cookie: ckA })).text();
 check("key page: 落貨 added, all three 可以改", text.includes("落貨") && (text.match(/可以改/g) ?? []).length === 3 && !text.includes("只可閱讀"));
 r = await get(`?app=orderslip&key=${mk}`, { cookie: ckA });
-check("approved: orderslip app opens, told 寫入", r.status === 200 && (await r.text()) === withLevel(PAGES.orderslip, "write") &&
-  withLevel(PAGES.orderslip, "write").includes('<meta name="app-access" content="write" />'));
+check("approved: ?app=orderslip opens the 倉庫 page, told 倉庫 寫入 + 落貨 寫入", r.status === 200 && (await r.text()) === whPage("write", "write") &&
+  whPage("write", "write").includes('<meta name="app-access-orderslip" content="write" />'));
 {
   const html = await (await get(`?app=orderslip&key=${mk}`, { cookie: ckA })).text();
   const hrefs = [...html.matchAll(/<link rel="(?:icon|apple-touch-icon|manifest)"[^>]*href="([^"]+)"/g)].map((m) => m[1]);
   const codes = await Promise.all(hrefs.map(async (h) => (await realFetch(base + h)).status));
-  check("orderslip page links its 4 icon files and all load", hrefs.length === 4 && hrefs.every((h) => h.includes("orderslip")) && codes.every((c) => c === 200), JSON.stringify(hrefs));
+  check("?app=orderslip page links the 倉庫 icon files and all load", hrefs.length === 4 && hrefs.every((h) => h.includes("stock")) && codes.every((c) => c === 200), JSON.stringify(hrefs));
 }
 r = await sheetsReq(auth, { app: "orderslip", tool: "get_spreadsheet", input: { spreadsheetId: OS } });
 check("orderslip: own Sheet reads ok", r.status === 200);
@@ -489,13 +492,18 @@ check("orderslip: write to the stock Sheet → 403, both Sheets untouched", r.st
 await page.goto(`${base}/?app=orderslip&key=${mk}`);
 await page.waitForSelector("text=永達 嘉美雞", { timeout: 10000 });
 body = await page.innerText("body");
-check("orderslip list renders: joined name + packing, totals 4 樣 · 落貨 9 · 實收 2", body.includes("7's") && body.includes("共") && /4\s*樣/.test(body) &&
-  body.includes("落貨總數") && body.includes("實收總數"), body.replace(/\s+/g, " ").slice(0, 400));
+{
+  const totals = (await page.locator('#panel-orders [aria-label="呢日總數"]').innerText()).replace(/\s+/g, " ");
+  check("orderslip list renders: joined name + packing, totals 4 樣 · 落貨 9 · 實收 2", body.includes("7's") &&
+    /4 共幾樣/.test(totals) && /9 落貨總數/.test(totals) && /2 實收總數/.test(totals), totals);
+}
+check("orderslip opens on the 落貨 tab of the 倉庫 app", (await page.getAttribute("header nav button[role=tab][aria-selected=true]", "aria-controls")) === "panel-orders" &&
+  (await page.locator("#panel-stock").count()) === 0);
 check("orderslip: 倉存冇呢隻 / 送少咗 / 未到貨 chips shown", body.includes("倉存冇呢隻") && body.includes("送少咗") && body.includes("未到貨"));
 check("orderslip: handwritten no-code row shown as written", body.includes("肉卷盒9x9"));
 check("orderslip: 重新載入 in the header, no 開 Sheet buttons", (await page.locator("header button", { hasText: "重新載入" }).count()) === 1 &&
   !body.includes("開落貨單 Sheet") && !body.includes("開倉存 Sheet") && (await page.locator("footer").count()) === 0);
-check("orderslip: 寫入 shows 編輯, no 只可閱讀", (await page.locator("button", { hasText: "編輯" }).count()) === 4 && (await page.locator("text=只可閱讀").count()) === 0);
+check("orderslip: 寫入 shows 編輯, no 只可閱讀", (await page.locator("#panel-orders button", { hasText: "編輯" }).count()) === 4 && (await page.locator("text=只可閱讀").count()) === 0);
 await page.screenshot({ path: new URL("web_os.png", import.meta.url).pathname });
 {
   // Edit the first row (1212965, Sheet row 2): record 實收 2, keep the rest.
@@ -604,11 +612,11 @@ await page.screenshot({ path: new URL("web_os.png", import.meta.url).pathname })
   check("全部日子搵貨: search by DO no. finds the item", (await grp.count()) === 1);
   await page.fill("input[type=search]", "zzz-nothing");
   await page.waitForSelector("text=都冇落過呢隻貨", { timeout: 5000 });
-  check("全部日子搵貨: no edit buttons in the results", (await page.locator("button", { hasText: "編輯" }).count()) === 0);
+  check("全部日子搵貨: no edit buttons in the results", (await page.locator("#panel-orders button", { hasText: "編輯" }).count()) === 0);
   await page.fill("input[type=search]", "1212965");
   await page.screenshot({ path: new URL("web_os_global.png", import.meta.url).pathname });
   await page.locator("[data-testid=global-group] button", { hasText: "2026-11-30" }).click();
-  await page.waitForSelector("h1:has-text(\"2026-11-30\")", { timeout: 5000 });
+  await page.waitForSelector("#panel-orders h2:has-text(\"2026-11-30\")", { timeout: 5000 });
   await page.waitForSelector("text=#99301", { timeout: 5000 });
   check("tap a day → that day's order, search pre-filled with the code",
     (await page.inputValue("input[type=search]")) === "1212965" && (await page.locator("text=#99301").count()) >= 1);
@@ -631,14 +639,32 @@ r = await sheetsReq(auth, { app: "orderslip", tool: "update_spreadsheet", input:
 j = await r.json();
 check("閱讀 (落貨): update_spreadsheet → 403 read_only, Sheet untouched", r.status === 403 && j.error?.code === "read_only" && j.error.message.includes("閱讀") && JSON.stringify(win.__ss[OS]) === osBefore2, JSON.stringify(j));
 r = await get(`?app=orderslip&key=${mk}`, { cookie: ckA });
-check("閱讀 (落貨): page told read", (await r.text()) === withLevel(PAGES.orderslip, "read"));
+check("閱讀 (落貨): page told 落貨 read, 倉庫 still write", (await r.text()) === whPage("write", "read"));
 await page.goto(`${base}/?app=orderslip&key=${mk}`);
 await page.waitForSelector("text=永達 嘉美雞", { timeout: 10000 });
-check("閱讀 UI (落貨): 只可閱讀 shown, no 編輯 buttons", (await page.locator("text=只可閱讀").count()) === 1 && (await page.locator("button", { hasText: "編輯" }).count()) === 0);
+check("閱讀 UI (落貨): 只可閱讀 shown, no 編輯 buttons", (await page.locator("text=只可閱讀").count()) === 1 && (await page.locator("#panel-orders button", { hasText: "編輯" }).count()) === 0);
+{
+  // Same page, 倉庫 tab: still 寫入 there (the badge follows the tab on screen).
+  await page.click("header nav button[role=tab]:has-text(\"存貨\")");
+  await page.waitForSelector("#panel-stock >> text=永達 嘉美雞", { timeout: 10000 });
+  check("閱讀 for 落貨 only: 存貨 tab has no 只可閱讀 and shows 新增貨品", (await page.locator("text=只可閱讀").count()) === 0 &&
+    (await page.locator("#panel-stock button", { hasText: "新增貨品" }).count()) === 1);
+  await page.click("header nav button[role=tab]:has-text(\"落貨\")");
+}
 await page.screenshot({ path: new URL("web_os_readonly.png", import.meta.url).pathname });
 r = await sheetsReq(auth, { app: "stock", tool: "get_spreadsheet", input: { spreadsheetId: WH } });
 check("閱讀 for 落貨 leaves 倉庫 at 寫入", r.status === 200);
 setLevel(1, 6, "寫入");
+// 落貨 only (倉庫 blank): the 倉庫 link still opens the page, with just 落貨.
+setLevel(1, 1, "");
+r = await get(`?app=stock&key=${mk}`, { cookie: ckA });
+check("落貨 only: ?app=stock serves the page with 倉庫 none / 落貨 寫入", r.status === 200 && (await r.text()) === whPage(null, "write"));
+r = await sheetsReq(auth, { app: "stock", tool: "get_spreadsheet", input: { spreadsheetId: WH } });
+check("落貨 only: stock api → 401", r.status === 401);
+await page.goto(`${base}/?app=stock&key=${mk}`);
+await page.waitForSelector("#panel-orders >> text=永達 嘉美雞", { timeout: 10000 });
+check("落貨 only: no tab bar, no 存貨 panel, opens straight on 落貨", (await page.locator("header nav").count()) === 0 && (await page.locator("#panel-stock").count()) === 0);
+setLevel(1, 1, "寫入");
 
 const bad = await page.evaluate(async () => (await fetch("/api/sheets", { method: "POST", headers: { "content-type": "application/json", "x-app-key": "bad" }, body: JSON.stringify({ app: "stock" }) })).status);
 check("api from page with bad key → 401", bad === 401);
@@ -658,7 +684,8 @@ check("other phone: new pending 裝置 row, owner emailed 新裝置", tab("裝�
   emails.length === 3 && emails[2].subject.includes("新裝置"), emails[2]?.subject);
 const ckB = await B.cookie();
 r = await get(`?app=stock&key=${mk}`, { cookie: ckB });
-check("other phone: app URL still key page", !(await r.text()).includes("出入記錄"));
+text = await r.text();
+check("other phone: app URL still key page", text.includes("<title>我的鑰匙</title>") && !text.includes("app-access-stock"));
 r = await sheetsReq({ "x-app-key": myKey, cookie: ckB }, { app: "stock", tool: "get_spreadsheet", input: { spreadsheetId: WH } });
 check("other phone: api → 401", r.status === 401);
 r = await sheetsReq({ "x-app-key": myKey, cookie: ckA }, { app: "stock", tool: "get_spreadsheet", input: { spreadsheetId: WH } });
@@ -914,7 +941,7 @@ check("admin-list: rows + states", r.status === 200 && j.invites.length === 1 &&
     ct.includes("免 Passkey：唔使登記裝置") && ct.includes(`到 ${keyRow()[7].slice(5)} · 仲有 30 日`), ct.replace(/\s+/g, " "));
   await P.screenshot({ path: new URL("web_admin_no_passkey.png", import.meta.url).pathname, fullPage: true });
   r = await get(`?app=stock&key=${sk}`);
-  check("免 Passkey: app opens with no cookie at all, told 閱讀", r.status === 200 && (await r.text()) === withLevel(PAGES.stock, "read"));
+  check("免 Passkey: app opens with no cookie at all, told 閱讀", r.status === 200 && (await r.text()) === whPage("read", null));
   check("免 Passkey: stock api ok without any cookie", (await stockGet()).status === 200);
   r = await sheetsReq({ "x-app-key": sKey }, { app: "stock", tool: "update_spreadsheet", input: { spreadsheetId: WH, requests: [] } });
   check("免 Passkey: 閱讀 still enforced (write → 403)", r.status === 403 && (await r.json()).error.code === "read_only");

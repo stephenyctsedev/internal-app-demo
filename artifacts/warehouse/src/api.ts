@@ -22,17 +22,10 @@
 // Keys are unique; add/update reject a code another item already uses.
 
 import { t as tr } from "../../shared/i18n";
-import {
-  a1,
-  appendRows,
-  batchUpdate,
-  deleteRows,
-  getTabs,
-  getValues,
-  writeRow,
-  type Cell,
-  type Tab,
-} from "../../shared/sheets";
+import { a1, appendRows, deleteRows, sheetsFor, writeRow, type Cell, type Tab } from "../../shared/sheets";
+
+// Every call is made under the 倉庫 permission (app "stock").
+const { batchUpdate, getTabs, getValues } = sheetsFor("stock");
 
 export const SPREADSHEET_ID = "DEMO_WAREHOUSE_SHEET_ID";
 export const SHEET_URL =

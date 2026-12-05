@@ -9,8 +9,10 @@
 // app) live ONLY on the group's first row. Writes re-read the tab first and find the group's first row BY ITS
 // 訂單編號 — the row number is only the write address after the key match.
 
-import { a1, batchUpdate, getTabs, getValues, writeRow, type Tab } from "../../shared/sheets";
+import { a1, sheetsFor, writeRow, type Tab } from "../../shared/sheets";
 import { t as tr } from "../../shared/i18n";
+
+const { batchUpdate, getTabs, getValues } = sheetsFor("groupbuy");
 
 export const SPREADSHEET_ID = "DEMO_GROUPBUY_SHEET_ID";
 export const SHEET_URL =

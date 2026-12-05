@@ -1,4 +1,4 @@
-// Vercel build: compiles both apps in web mode and writes them into
+// Vercel build: compiles both pages in web mode and writes them into
 // ../api/_pages.js, which the /api/app function serves only after the
 // ?key= check (so the pages are never public static files).
 import { createHash } from "node:crypto";
@@ -28,10 +28,12 @@ for (const f of readdirSync(VENDOR)) if (/^zxing-.*\.js$/.test(f) && f !== zxNam
 writeFileSync(VENDOR + zxName, zxText);
 console.log("vendor/" + zxName, (zxText.length / 1024).toFixed(0) + " KB");
 
+// Two pages: 倉庫 (存貨、出入記錄 and 落貨 as sections of one app — the
+// server serves it for ?app=stock and ?app=orderslip, see api/app.js)
+// and 團購.
 const pages = {
   stock: await buildPage("warehouse", "倉庫存貨", { web: true, icon: "stock", zxingUrl: "/vendor/" + zxName }),
   groupbuy: await buildPage("groupbuy", "團購記錄", { web: true, icon: "groupbuy" }),
-  orderslip: await buildPage("orderslip", "落貨記錄", { web: true, icon: "orderslip" }),
 };
 writeFileSync(
   fileURLToPath(new URL("../api/_pages.js", import.meta.url)),

@@ -2,7 +2,8 @@
 //   存貨      the item list (倉庫存貨 Sheet, 倉庫 permission)
 //   出入記錄  the movement log (same Sheet, same permission)
 //   落貨      the daily order slips (落貨單 Sheet, 落貨 permission — was
-//             the separate 落貨記錄 app)
+//             the separate 落貨記錄 app). Each 存貨 card also has a 落貨
+//             button (that item's order days) when 落貨 is on the page.
 // 倉庫 and 落貨 stay two permissions in the 鑰匙簿: the server tells the
 // page each one's 閱讀／寫入 (shared/access.ts), and a section someone
 // isn't approved for simply isn't there. ?app=orderslip (old 落貨 links and
@@ -18,7 +19,7 @@ import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { LangToggle, t, useDocTitle, useLang } from "../../shared/i18n";
 import { levelOf, type Level } from "../../shared/access";
 import { StockArea, STOCK_QUERY_KEYS } from "./StockArea";
-import { OrdersView, ORDER_QUERY_KEYS } from "./orders/OrdersView";
+import { OrdersView, ORDER_QUERY_KEYS, type OrderJump } from "./orders/OrdersView";
 import { forgetCache } from "./orders/api";
 
 type Section = "stock" | "log" | "orders";
@@ -115,6 +116,8 @@ export function App() {
   // Sections opened at least once (then kept mounted).
   const [opened, setOpened] = useState<ReadonlySet<Section>>(() => new Set([section]));
   const [selecting, setSelecting] = useState(false);
+  // 存貨 card → 落貨 button → a day: open it in the 落貨 section.
+  const [orderJump, setOrderJump] = useState<OrderJump | null>(null);
   const scrollY = useRef<Partial<Record<Section, number>>>({});
 
   const go = (next: Section) => {
@@ -139,6 +142,10 @@ export function App() {
   }, [section]);
 
   const onSelecting = useCallback((on: boolean) => setSelecting(on), []);
+  const openOrderDay = (tab: string, code: string) => {
+    setOrderJump((j) => ({ tab, q: code, n: (j?.n ?? 0) + 1 }));
+    go("orders");
+  };
 
   const isOrders = section === "orders";
   const keys: readonly string[] = isOrders ? ORDER_QUERY_KEYS : STOCK_QUERY_KEYS;
@@ -160,12 +167,17 @@ export function App() {
       <>
         {(opened.has("stock") || opened.has("log")) && LEVEL.stock && (
           <div id="panel-stock" role="tabpanel" aria-label={sectionLabel(stockOn ? section : "stock")} hidden={!stockOn}>
-            <StockArea view={section === "log" ? "history" : "stock"} active={stockOn} onSelecting={onSelecting} />
+            <StockArea
+              view={section === "log" ? "history" : "stock"}
+              active={stockOn}
+              onSelecting={onSelecting}
+              onOpenOrderDay={LEVEL.orders ? openOrderDay : undefined}
+            />
           </div>
         )}
         {opened.has("orders") && LEVEL.orders && (
           <div id="panel-orders" role="tabpanel" aria-label={sectionLabel("orders")} hidden={!isOrders}>
-            <OrdersView active={isOrders} />
+            <OrdersView active={isOrders} jump={orderJump} />
           </div>
         )}
       </>

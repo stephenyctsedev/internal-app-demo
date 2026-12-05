@@ -568,6 +568,104 @@ function GlobalSearch({
   );
 }
 
+/** Every order day at once — shared by 全部日子搵貨 and the 落貨 button on
+ *  the 存貨 item cards, so opening one after the other doesn't re-read. */
+export function allOrdersQuery() {
+  return {
+    queryKey: ["all-orders"],
+    queryFn: () => api.getAllOrders(),
+    staleTime: STALE_MS,
+  } as const;
+}
+
+/**
+ * One stock item's order history, for the 落貨 button on a 存貨 item card:
+ * every order day that lists this exact 貨品編號 (handwritten no-code rows
+ * never match), newest first. Same data as 全部日子搵貨 (one batched
+ * read of every day, cached), read only. Tapping a day calls onOpenDay so
+ * the app can open that day in the 落貨 section.
+ */
+export function ItemOrders({ code, onOpenDay }: { code: string; onOpenDay: (tab: string) => void }) {
+  const query = useQuery(allOrdersQuery());
+  const hits = useMemo(
+    () => (query.data?.rows ?? []).filter((h) => !h.item.no_code && h.item.stock_code === code),
+    [query.data, code],
+  );
+  if (query.isPending) {
+    return (
+      <p className="py-8 text-center text-[var(--dim)]">
+        {t("載入緊落貨記錄（讀緊全部日子）…", "Loading order slips (reading every day)…")}
+      </p>
+    );
+  }
+  if (query.error) {
+    return <ReadError message={query.error instanceof Error ? query.error.message : String(query.error)} onRetry={() => void query.refetch()} />;
+  }
+  const data = query.data;
+  if (hits.length === 0) {
+    return (
+      <p className="py-8 text-center text-[var(--dim)]">
+        {t(`${data.days} 日嘅落貨單入面都冇呢隻貨。`, `Not on any of the ${data.days} days' order slips.`)}
+      </p>
+    );
+  }
+  const first = hits[0].item;
+  const orderUnit = first.is_rmd || first.is_dragon_river ? "箱" : first.unit;
+  const days = new Set(hits.map((h) => h.tab)).size;
+  const total = hits.reduce((n, h) => n + (h.item.order_qty_num ?? 0), 0);
+  const pending = hits.filter((h) => h.item.receive_status === "pending").length;
+  const short = hits.filter((h) => h.item.receive_status === "short").length;
+  return (
+    <div data-testid="item-orders">
+      <p className="text-sm">
+        {t(`${days} 日落過`, `Ordered on ${days} day${days === 1 ? "" : "s"}`)}
+        {total > 0 && (
+          <>
+            {" · "}
+            {t("合共", "total")} <span className="font-mono font-semibold text-[var(--accent-text)]">{fmtQty(total)}</span>
+            {orderUnit ? ` ${orderUnit}` : ""}
+          </>
+        )}
+        {pending > 0 && <span className="text-[var(--dim)]">{t(` · 未到貨 ${pending} 次`, ` · ${pending} not arrived`)}</span>}
+        {short > 0 && <span className="text-[var(--bad)]">{t(` · 送少咗 ${short} 次`, ` · ${short} short`)}</span>}
+      </p>
+      <p className="mt-0.5 text-xs text-[var(--dim)]">
+        {t(`新嘅喺上面（已讀 ${data.days} 日）。撳一日去「落貨」睇嗰日張單。`, `Newest first (${data.days} days loaded). Tap a day to open it in Order slips.`)}
+      </p>
+      <ul className="mt-2 divide-y divide-[var(--border)] rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)]">
+        {hits.map((h) => (
+          <li key={`${h.tab}-${h.item.row_number}`}>
+            <button
+              type="button"
+              onClick={() => onOpenDay(h.tab)}
+              aria-label={t(`去 ${h.tab} 嘅落貨單`, `Open the ${h.tab} order slip`)}
+              className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-left"
+            >
+              <span className="font-mono text-base font-semibold">{h.tab}</span>
+              <span className="text-sm text-[var(--dim)]">{weekdayLabel(h.tab)}</span>
+              {h.item.page && <span className="text-sm text-[var(--dim)]">{t(`第 ${h.item.page} 頁`, `p. ${h.item.page}`)}</span>}
+              <span className="ml-auto inline-flex flex-wrap items-center gap-1.5">
+                <span className="text-sm">
+                  {t("落", "Ord")} <span className="font-mono font-bold text-[var(--accent-text)]">{h.item.order_qty || "—"}</span>
+                  {orderUnit && <span className="ml-0.5 text-xs text-[var(--dim)]">{orderUnit}</span>}
+                </span>
+                <StatusChip item={h.item} />
+                {h.item.delivery_no && (
+                  <span className="inline-flex items-center rounded-md border border-[var(--border)] px-1.5 py-0.5 text-xs">
+                    {t("送貨單", "DO")} <span className="ml-1 font-mono">{h.item.delivery_no}</span>
+                  </span>
+                )}
+                <span aria-hidden="true" className="text-[var(--dim)]">›</span>
+              </span>
+              {h.item.notes && !h.item.notes_is_formula && <span className="basis-full text-xs text-[var(--dim)]">{t("備註：", "Note: ")}{h.item.notes}</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** Filter chip (pages / problems); `count` shows how many rows it holds. */
 function FilterChip({
   on,
@@ -619,7 +717,11 @@ function ReadError({ message, onRetry }: { message: string; onRetry: () => void 
   );
 }
 
-export function OrdersView({ active }: { active: boolean }) {
+/** A request from elsewhere in the app (the 落貨 button on a 存貨 card) to
+ *  open one day with the search pre-filled; `n` changes on every request. */
+export type OrderJump = { tab: string; q: string; n: number };
+
+export function OrdersView({ active, jump }: { active: boolean; jump?: OrderJump | null }) {
   const queryClient = useQueryClient();
   const [selectedTab, setSelectedTab] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -647,10 +749,8 @@ export function OrdersView({ active }: { active: boolean }) {
 
   // Only read once 全部日子搵貨 is opened (it reads every day's tab).
   const allQuery = useQuery({
-    queryKey: ["all-orders"],
-    queryFn: () => api.getAllOrders(),
+    ...allOrdersQuery(),
     enabled: mode === "all",
-    staleTime: STALE_MS,
     refetchOnWindowFocus: active,
   });
 
@@ -677,6 +777,12 @@ export function OrdersView({ active }: { active: boolean }) {
     setMode("day");
     window.scrollTo(0, 0);
   };
+
+  // Opened from a 存貨 card's 落貨 list: go to that day, code in the search.
+  useEffect(() => {
+    if (jump) openDay(jump.tab, jump.q);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only on a new request
+  }, [jump?.n]);
 
   const pages = useMemo(() => {
     const seen: string[] = [];

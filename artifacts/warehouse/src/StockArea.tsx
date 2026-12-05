@@ -13,6 +13,7 @@ import { BarcodeScanner } from "./BarcodeScanner";
 import { locale, t, useLang } from "../../shared/i18n";
 import { levelOf } from "../../shared/access";
 import { AUTO_REFRESH_MS } from "../../shared/refresh";
+import { ItemOrders } from "./orders/OrdersView";
 
 /** 閱讀 for 倉庫: every button that writes is hidden (the server refuses
  *  the writes as well). Fixed for the life of the page. */
@@ -162,6 +163,7 @@ export function StockArea({
   view,
   active,
   onSelecting,
+  onOpenOrderDay,
 }: {
   /** "stock" = 存貨 list, "history" = 出入記錄. */
   view: "stock" | "history";
@@ -170,12 +172,17 @@ export function StockArea({
   /** Tells the app shell when select mode is on (the phone tab bar makes
    *  way for the bulk action bar). */
   onSelecting: (on: boolean) => void;
+  /** Set when this person may see 落貨 (web only): each item card then
+   *  gets a 落貨 button listing the days it was on an order slip, and
+   *  tapping a day calls this to open it in the 落貨 section. */
+  onOpenOrderDay?: (tab: string, code: string) => void;
 }) {
   const lang = useLang();
   const queryClient = useQueryClient();
   const [codeSearch, setCodeSearch] = useState("");
   const [search, setSearch] = useState("");
   const [historyCode, setHistoryCode] = useState<string | null>(null);
+  const [ordersCode, setOrdersCode] = useState<string | null>(null);
   const [storageFilter, setStorageFilter] = useState<StorageFilter>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [showAdd, setShowAdd] = useState(false);
@@ -464,6 +471,7 @@ export function StockArea({
       onBulk={(kind) => void openBulk(item, kind)}
       onEdit={() => void openEdit(item)}
       onHistory={() => setHistoryCode(item.stock_code)}
+      onOrders={onOpenOrderDay && item.stock_code ? () => setOrdersCode(item.stock_code) : undefined}
       onSaved={invalidate}
       onError={fail}
       selectMode={selectMode}
@@ -907,6 +915,17 @@ export function StockArea({
           onEditMovement={(m) => setEditingMovement(m)}
         />
       )}
+      {ordersCode !== null && onOpenOrderDay && (
+        <ItemOrdersDialog
+          stockCode={ordersCode}
+          item={items.find((i) => i.stock_code === ordersCode) ?? null}
+          onClose={() => setOrdersCode(null)}
+          onOpenDay={(tab) => {
+            setOrdersCode(null);
+            onOpenOrderDay(tab, ordersCode);
+          }}
+        />
+      )}
       {editingMovement && (
         <EditMovementDialog
           movement={editingMovement}
@@ -984,6 +1003,7 @@ function ItemCard({
   onBulk,
   onEdit,
   onHistory,
+  onOrders,
   onSaved,
   onError,
   selectMode,
@@ -999,6 +1019,8 @@ function ItemCard({
   onBulk: (kind: "in" | "out") => void;
   onEdit: () => void;
   onHistory: () => void;
+  /** Only when 落貨 is on this page: the item's order slip days. */
+  onOrders?: () => void;
   onSaved: () => void;
   onError: (e: Error) => void;
   selectMode: boolean;
@@ -1161,6 +1183,16 @@ function ItemCard({
           >
             {t("記錄", "Log")}
           </button>
+          {onOrders && (
+            <button
+              type="button"
+              onClick={onOrders}
+              aria-label={t(`${displayName} 落貨記錄`, `${displayName} order slips`)}
+              className="rounded-md border border-[var(--border)] px-2.5 py-1.5 text-xs text-[var(--dim)]"
+            >
+              {t("落貨", "Orders")}
+            </button>
+          )}
           {!readOnly && (
             <button
               type="button"
@@ -1646,6 +1678,53 @@ function BulkAdjustDialog({
   );
 }
 
+/** The item box at the top of the 出入記錄 / 落貨記錄 dialogs. */
+function ItemSummary({ item }: { item: Item }) {
+  return (
+    <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2">
+      <p className="text-sm font-semibold leading-snug">
+        {item.name_zh || item.name_en}
+        {item.name_zh && <span className="ml-1.5 font-normal text-[var(--dim)]">{item.name_en}</span>}
+      </p>
+      <p className="num mt-0.5 text-xs text-[var(--dim)]">
+        {item.packing}
+        {item.stock_code && <> · {t("編號 Key", "Code")} {item.stock_code}</>}
+        {item.barcode && <> · {t("條碼", "Barcode")} {item.barcode}</>}
+      </p>
+      <p className="num mt-1 text-lg font-semibold">
+        {fmtQty(item.quantity)} {item.unit}
+        <span className="ml-2 text-xs font-normal text-[var(--dim)]">
+          {storageLabel(item.storage)}
+          {item.shelf_status === "need_refill" ? ` · ${t("補貨架", "Refill shelf")}` : ""}
+        </span>
+      </p>
+    </div>
+  );
+}
+
+/** 落貨記錄 for one item: every order day listing its code (web only). */
+function ItemOrdersDialog({
+  stockCode,
+  item,
+  onClose,
+  onOpenDay,
+}: {
+  stockCode: string;
+  item: Item | null;
+  onClose: () => void;
+  onOpenDay: (tab: string) => void;
+}) {
+  const name = item ? item.name_zh || item.name_en : stockCode;
+  return (
+    <DialogShell title={`${t("落貨記錄", "Order slips")} · ${name}`} onClose={onClose}>
+      <div className="space-y-3">
+        {item && <ItemSummary item={item} />}
+        <ItemOrders code={stockCode} onOpenDay={onOpenDay} />
+      </div>
+    </DialogShell>
+  );
+}
+
 function ItemHistoryDialog({
   stockCode,
   item,
@@ -1666,26 +1745,7 @@ function ItemHistoryDialog({
   return (
     <DialogShell title={`${t("出入記錄", "Stock log")} · ${name}`} onClose={onClose}>
       <div className="space-y-3">
-        {item && (
-          <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2">
-            <p className="text-sm font-semibold leading-snug">
-              {item.name_zh || item.name_en}
-              {item.name_zh && <span className="ml-1.5 font-normal text-[var(--dim)]">{item.name_en}</span>}
-            </p>
-            <p className="num mt-0.5 text-xs text-[var(--dim)]">
-              {item.packing}
-              {item.stock_code && <> · {t("編號 Key", "Code")} {item.stock_code}</>}
-              {item.barcode && <> · {t("條碼", "Barcode")} {item.barcode}</>}
-            </p>
-            <p className="num mt-1 text-lg font-semibold">
-              {fmtQty(item.quantity)} {item.unit}
-              <span className="ml-2 text-xs font-normal text-[var(--dim)]">
-                {storageLabel(item.storage)}
-                {item.shelf_status === "need_refill" ? ` · ${t("補貨架", "Refill shelf")}` : ""}
-              </span>
-            </p>
-          </div>
-        )}
+        {item && <ItemSummary item={item} />}
         {history.isPending ? (
           <p className="py-8 text-center text-[var(--dim)]">{t("載入緊記錄…", "Loading records…")}</p>
         ) : history.error ? (

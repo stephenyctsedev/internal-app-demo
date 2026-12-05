@@ -36,6 +36,7 @@ const browser = await chromium.launch();
   const grid = (i) => page.evaluate(([w, i]) => window.__ss[w].tabs[i].grid, [WH, i]);
   const tabs = await page.locator("nav button[role=tab]").allInnerTexts();
   check("artifact: tabs 存貨 + 出入記錄 only (落貨 is web only)", tabs.length === 2 && tabs[0].includes("存貨") && tabs[1].includes("出入記錄"), JSON.stringify(tabs));
+  check("artifact: no 落貨 button on the item cards", (await page.locator("[data-testid=item-list] button[aria-label$='落貨記錄']").count()) === 0);
   check("artifact: overview + Sheet status shown", (await page.innerText('section[aria-label="存量概覽"]')).includes("總品項") &&
     (await page.innerText('section[aria-label="Google Sheet 直連"]')).includes("已連接"));
   check("artifact: status chips carry counts (低存量 2 · 補貨架 1 · 待補編號 1)",
@@ -223,6 +224,58 @@ const tabNames = async (page) => (await page.locator("header nav button[role=tab
   await page.context().close();
 }
 {
+  // 存貨 card → 落貨 button: that item's order days (落貨 閱讀 is enough);
+  // tap a day → the 落貨 section on that day, code in the search.
+  const { page, sheets, errs } = await openPage(browser, { levels: { stock: "write", orderslip: "read" } });
+  await page.waitForSelector("#panel-stock >> text=永達 嘉美雞", { timeout: 10000 });
+  check("web: every item card with a code has a 落貨 button", (await page.locator("[data-testid=item-list] button[aria-label$='落貨記錄']").count()) === 4);
+  const n0 = sheets.calls.length;
+  await page.click('button[aria-label="永達 嘉美雞 落貨記錄"]');
+  const box = page.locator("div[role=dialog] [data-testid=item-orders]");
+  await box.waitFor({ timeout: 10000 });
+  let txt = (await box.innerText()).replace(/\s+/g, " ");
+  check("web card 落貨: 2 days, newest first, total 3, 未到貨 once, DO shown", txt.includes("2 日落過") && /合共 3 Case/.test(txt) && txt.includes("未到貨 1 次") &&
+    txt.indexOf("2026-12-02") < txt.indexOf("2026-11-30") && txt.includes("#99301") && (await box.locator("li").count()) === 2, txt);
+  check("web card 落貨: dialog shows the item (name, code, stock)", (await page.innerText("div[role=dialog]")).includes("落貨記錄 · 永達 嘉美雞") &&
+    (await page.innerText("div[role=dialog]")).includes("編號 Key 1212965"));
+  const read1 = sheets.calls.slice(n0);
+  check("web card 落貨: one batched read of every day, all under orderslip, nothing written",
+    read1.filter((c) => c.tool === "batch_get_values").length === 1 && read1.every((c) => c.app === "orderslip" && c.tool !== "update_spreadsheet"), JSON.stringify(read1));
+  await shot(page, "web-card-orders");
+  await page.click('div[role=dialog] button[aria-label="關閉"]');
+  // another item: data already cached, no new read
+  const n1 = sheets.calls.length;
+  await page.click('button[aria-label="26-30去腸有尾白蝦肉 落貨記錄"]');
+  await box.waitFor({ timeout: 5000 });
+  txt = (await box.innerText()).replace(/\s+/g, " ");
+  check("web card 落貨: shrimp → 1 day, 送少咗 once, no new Sheet read", txt.includes("1 日落過") && txt.includes("送少咗 1 次") && txt.includes("#99313") &&
+    sheets.calls.length === n1, txt);
+  await page.click('div[role=dialog] button[aria-label="關閉"]');
+  await page.click('button[aria-label="第一家 春卷皮 落貨記錄"]');
+  await page.waitForSelector("div[role=dialog] >> text=2 日嘅落貨單入面都冇呢隻貨", { timeout: 5000 });
+  check("web card 落貨: never ordered → says so", true);
+  await page.click('div[role=dialog] button[aria-label="關閉"]');
+  // tap a day → 落貨 section on that day
+  await page.click('button[aria-label="永達 嘉美雞 落貨記錄"]');
+  await box.waitFor({ timeout: 5000 });
+  await page.click('div[role=dialog] button[aria-label="去 2026-11-30 嘅落貨單"]');
+  await page.waitForSelector("#panel-orders h2:has-text('2026-11-30')", { timeout: 10000 });
+  check("web card 落貨: tap a day → 落貨 tab on that day, code searched, dialog closed",
+    (await page.getAttribute('nav button[role=tab]:has-text("落貨")', "aria-selected")) === "true" && (await page.evaluate(() => location.hash)) === "#orders" &&
+    (await page.inputValue("#panel-orders input[type=search]")) === "1212965" && (await page.locator("div[role=dialog]").count()) === 0 &&
+    (await page.locator("#panel-orders [data-testid=order-page] li").count()) === 1);
+  // and again from 存貨 with 落貨 already open: a second jump works too
+  await page.click('nav button[role=tab]:has-text("存貨")');
+  await page.click('button[aria-label="26-30去腸有尾白蝦肉 落貨記錄"]');
+  await box.waitFor({ timeout: 5000 });
+  await page.click('div[role=dialog] button[aria-label="去 2026-12-02 嘅落貨單"]');
+  await page.waitForSelector("#panel-orders h2:has-text('2026-12-02')", { timeout: 10000 });
+  check("web card 落貨: second jump → 2026-12-02, shrimp code searched", (await page.inputValue("#panel-orders input[type=search]")) === "1349040" &&
+    (await page.locator("#panel-orders [data-testid=order-page] li").count()) === 1);
+  check("web card 落貨: no page errors", errs.filter((e) => !e.includes("404")).length === 0, JSON.stringify(errs));
+  await page.context().close();
+}
+{
   // old 落貨 links / home-screen icons: ?app=orderslip opens on 落貨
   const { page, sheets } = await openPage(browser, { levels: { stock: "write", orderslip: "write" }, query: "?app=orderslip&key=k" });
   await page.waitForSelector("#panel-orders >> text=肉卷盒9x9", { timeout: 10000 });
@@ -246,6 +299,7 @@ const tabNames = async (page) => (await page.locator("header nav button[role=tab
   const { page, sheets } = await openPage(browser, { levels: { stock: "write", orderslip: null }, query: "?app=orderslip&key=k" });
   await page.waitForSelector("#panel-stock >> text=永達 嘉美雞", { timeout: 10000 });
   check("web 倉庫 only: 存貨 + 出入記錄, no 落貨", JSON.stringify(await tabNames(page)) === JSON.stringify(["存貨", "出入記錄"]) && sheets.calls.every((c) => c.app === "stock"));
+  check("web 倉庫 only: no 落貨 button on the cards", (await page.locator("[data-testid=item-list] button[aria-label$='落貨記錄']").count()) === 0);
   await page.context().close();
 }
 {

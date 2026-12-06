@@ -128,7 +128,7 @@ export function App() {
     scrollY.current[section] = window.scrollY;
     setSection(next);
     setOpened((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
-    if (__WEB__) {
+    if (__WEB__ || __DEMO__) {
       try {
         history.replaceState(history.state, "", `#${next}`);
       } catch {

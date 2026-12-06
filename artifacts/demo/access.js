@@ -10,14 +10,17 @@
 // adds this browser to the person's devices as if it had been registered,
 // waiting for approval. The owner approves on the admin page's Approve tab
 // (as in the real app), or with a shortcut button on the demo key page.
+// 落貨 (order slips) is its own permission, shown as a part of 倉庫, as on
+// the server; 免 Passkey works as there too (no device needed until then).
 import { adminPage, invitePage, keyPage } from "../../api/_ui.js";
 import { langScript, langToggle, localize } from "../../api/_i18n.js";
 
-const STORE = "demo-access-v2";
+const STORE = "demo-access-v3";
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
-const APP_IDS = ["stock", "groupbuy"];
-const APP_PAGE = { stock: "warehouse.html", groupbuy: "groupbuy.html" };
+const APP_IDS = ["stock", "groupbuy", "orderslip"];
+const APP_PAGE = { stock: "warehouse.html", groupbuy: "groupbuy.html", orderslip: "warehouse.html#orders" };
+const NO_PASSKEY_DAYS = [7, 30, 90];
 
 // Same rules as api/_access.js (Winnipeg time = fixed UTC−5; codes without
 // 0/o/1/l/i).
@@ -35,6 +38,8 @@ function deviceLabel(ua = navigator.userAgent) {
     : /CriOS|Chrome/.test(ua) ? "Chrome" : /FxiOS|Firefox/.test(ua) ? "Firefox" : /Safari/.test(ua) ? "Safari" : "瀏覽器";
   return `${os} · ${br}`;
 }
+/** 免 Passkey: an end time still to come (same rule as api/_access.js). */
+const noPasskey = (u) => !!u.noPasskeyUntil && u.noPasskeyUntil > winnipegAt(Date.now());
 const inviteState = (i, now = winnipegAt(Date.now())) =>
   i.expires && i.expires <= now ? "expired" : i.max !== null && i.used >= i.max ? "used" : "ok";
 
@@ -53,26 +58,27 @@ const L = (zh, en) => (lang === "en" ? en : zh);
 
 /** Sample 邀請 rows (oldest first, like the tab), one old fixed code, and
  *  sample people (鑰匙 rows, oldest first) with their 裝置 rows: two are
- *  waiting, so the Approve tab has something to do. All names are made up. */
+ *  waiting, so the Approve tab has something to do, and the shared
+ *  warehouse PC is on 免 Passkey. All names are made up. */
 function seed() {
   const now = Date.now();
   const at = (h) => winnipegAt(now + h * HOUR);
-  const flags = (stock, groupbuy) => ({ stock, groupbuy });
+  const flags = (stock, groupbuy, orderslip) => ({ stock, groupbuy, orderslip });
   const device = (label, h, ok) => ({ id: randomCode(22), label, at: at(h), ok });
-  const person = (name, h, requested, level, devices) => ({ key: randomCode(32), id: randomHex(32), name, asked: at(h), requested, level, devices });
+  const person = (name, h, requested, level, devices, noPasskeyUntil = "") => ({ key: randomCode(32), id: randomHex(32), name, asked: at(h), requested, level, noPasskeyUntil, devices });
   return {
     invites: [
       { code: "k7m2p9qr4tvx8wza", apps: ["groupbuy"], note: "Pickup helper", created: at(-9 * 24), expires: at(-2 * 24), max: 1, used: 0 },
-      { code: "h3n8c5ue2jw9sb6f", apps: ["stock"], note: "Ka Yan", created: at(-5 * 24), expires: at(2 * 24), max: 1, used: 1 },
+      { code: "h3n8c5ue2jw9sb6f", apps: ["stock", "orderslip"], note: "Ka Yan", created: at(-5 * 24), expires: at(2 * 24), max: 1, used: 1 },
       { code: "r4d7y2qg9mxa5kte", apps: ["stock", "groupbuy"], note: "Weekend counter staff", created: at(-3 * 24), expires: at(27 * 24), max: 5, used: 2 },
       { code: "w9t3e6vb2pz8hn4c", apps: ["stock"], note: "New packer", created: at(-2), expires: at(7 * 24 - 2), max: 1, used: 0 },
     ],
     legacy: [{ label: "倉庫邀請碼", apps: ["stock"], code: "s8f2k6x4q9ma3e7d" }],
     users: [
-      person("Warehouse PC", -20 * 24, flags(true, false), flags("write", null), [device("Windows · Edge", -20 * 24 + 1, true)]),
-      person("Mei", -3 * 24, flags(true, true), flags("write", "read"), [device("iPhone · Safari", -3 * 24 + 1, true), device("iPhone · 主畫面 app", -3 * 24 + 2, true)]),
-      person("Tony", -2 * 24, flags(false, true), flags(null, "read"), [device("Android · Chrome", -2 * 24 + 1, true), device("Mac · Chrome", -5, false)]),
-      person("Ka Yan", -26, flags(true, false), flags(null, null), [device("iPhone · Safari", -25, false)]),
+      person("Warehouse PC", -20 * 24, flags(true, false, true), flags("write", null, "read"), [], at(23 * 24)),
+      person("Mei", -3 * 24, flags(true, true, true), flags("write", "read", "write"), [device("iPhone · Safari", -3 * 24 + 1, true), device("iPhone · 主畫面 app", -3 * 24 + 2, true)]),
+      person("Tony", -2 * 24, flags(false, true, false), flags(null, "read", null), [device("Android · Chrome", -2 * 24 + 1, true), device("Mac · Chrome", -5, false)]),
+      person("Ka Yan", -26, flags(true, false, true), flags(null, null, null), [device("iPhone · Safari", -25, false)]),
     ],
   };
 }
@@ -126,8 +132,8 @@ const userOf = (key) => {
 };
 const okOf = (u) => Object.fromEntries(APP_IDS.map((a) => [a, !!u.level[a]]));
 /** This browser's state on the key page: any approved device counts (the
- *  demo has no passkey to tell them apart). */
-const deviceStateOf = (u) => (u.devices.some((d) => d.ok) ? "approved" : u.devices.length ? "pending" : "none");
+ *  demo has no passkey to tell them apart); 免 Passkey needs none. */
+const deviceStateOf = (u) => (noPasskey(u) || u.devices.some((d) => d.ok) ? "approved" : u.devices.length ? "pending" : "none");
 
 /** Same answer as peopleOf() in api/_access.js: newest first, devices newest
  *  first, `pending` = asked for an app that isn't set, or a device waits. */
@@ -139,8 +145,10 @@ const peopleOf = () =>
       asked: u.asked,
       requested: u.requested,
       level: u.level,
+      noPasskey: noPasskey(u),
+      noPasskeyUntil: u.noPasskeyUntil,
       devices: u.devices.map(({ id, label, at, ok }) => ({ id, label, at, ok })).reverse(),
-      pending: APP_IDS.some((a) => u.requested[a] && !u.level[a]) || u.devices.some((d) => !d.ok),
+      pending: APP_IDS.some((a) => u.requested[a] && !u.level[a]) || (!noPasskey(u) && u.devices.some((d) => !d.ok)),
     }))
     .reverse();
 const personOf = (id) => {
@@ -174,6 +182,13 @@ function handle(b) {
       const want = b.level ?? null;
       if (!APP_IDS.includes(b.app) || !(want === null || want === "read" || want === "write")) throw new HttpError(400, "揀唔啱。");
       personOf(b.user).level[b.app] = want;
+      save();
+      return { people: peopleOf() };
+    }
+    case "admin-no-passkey": {
+      const days = b.days === null || b.days === undefined ? 0 : b.days;
+      if (!(days === 0 || NO_PASSKEY_DAYS.includes(days))) throw new HttpError(400, "揀唔啱。");
+      personOf(b.user).noPasskeyUntil = days ? winnipegAt(Date.now() + days * DAY) : "";
       save();
       return { people: peopleOf() };
     }
@@ -232,12 +247,12 @@ function handle(b) {
       if (!inv) throw new HttpError(404, "not found");
       const name = clean(b.name, 30);
       if (!name) throw new HttpError(400, "請填你個名。");
-      if (d.users.filter((u) => !u.level.stock && !u.level.groupbuy).length >= 20) throw new HttpError(429, "而家等緊批准嘅申請太多，請直接搵管理員。");
+      if (d.users.filter((u) => APP_IDS.every((a) => !u.level[a])).length >= 20) throw new HttpError(429, "而家等緊批准嘅申請太多，請直接搵管理員。");
       const flags = (v) => Object.fromEntries(APP_IDS.map((a) => [a, v(a)]));
       const at = winnipegAt(Date.now());
       // The real app registers the device with a passkey on the key page;
       // the demo adds this browser straight away, waiting for approval.
-      const user = { key: randomCode(32), id: randomHex(32), name, asked: at, requested: flags((a) => inv.apps.includes(a)), level: flags(() => null), devices: [{ id: randomCode(22), label: deviceLabel(), at, ok: false }] };
+      const user = { key: randomCode(32), id: randomHex(32), name, asked: at, requested: flags((a) => inv.apps.includes(a)), level: flags(() => null), noPasskeyUntil: "", devices: [{ id: randomCode(22), label: deviceLabel(), at, ok: false }] };
       d.users.push(user);
       if (!inv.label) inv.used += 1;
       save();
@@ -280,8 +295,9 @@ function swap(html, from, to) {
   if (!(from instanceof RegExp ? from.test(html) : html.includes(from))) throw new Error("demo: page changed, can't find " + from);
   return from instanceof RegExp ? html.replace(from, to) : html.split(from).join(to);
 }
-/** Server paths → this static site's relative ones. */
-const relative = (html) => html.split('"/icons/').join('"icons/');
+/** Server paths → this static site's relative ones. The iPhone launch
+ *  screens (home-screen apps only) are left out of the demo site. */
+const relative = (html) => html.replace(/\n?<link rel="apple-touch-startup-image"[^>]*>/g, "").split('"/icons/').join('"icons/');
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -373,7 +389,7 @@ function keyDemo() {
   }
   const device = deviceStateOf(u);
   const passkey = { rpId: location.hostname, create: "", get: "", userId: "", creds: [] };
-  let html = relative(keyPage({ name: u.name, requested: u.requested, level: u.level, ok: okOf(u) }, key, device, passkey, lang));
+  let html = relative(keyPage({ name: u.name, requested: u.requested, level: u.level, ok: okOf(u), noPasskey: noPasskey(u), noPasskeyUntil: u.noPasskeyUntil }, key, device, passkey, lang));
   html = html.replace(/href="\/\?app=(\w+)&amp;key=[^"]*"/g, (_, id) => `href="${APP_PAGE[id]}"`);
   const waiting = device !== "approved" || APP_IDS.some((a) => u.requested[a] && !u.level[a]);
   const note = waiting

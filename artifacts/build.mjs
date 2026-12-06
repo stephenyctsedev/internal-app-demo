@@ -54,7 +54,7 @@ export async function buildPage(name, title, { web = false, demo = false, icon =
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-title" content="${title}" />
-${splashLinks(icon)}`
+${demo ? "" : splashLinks(icon)}`
       : ""
   }
 <title>${title}</title>

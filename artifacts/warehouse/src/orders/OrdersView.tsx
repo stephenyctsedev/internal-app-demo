@@ -836,11 +836,11 @@ export function OrdersView({ active, jump }: { active: boolean; jump?: OrderJump
     <>
       {/* Status line: where this comes from, and that it doesn't poll. */}
       <section
-        aria-label={t("落貨單 Google Sheet", "Order slip Google Sheet")}
+        aria-label={__DEMO__ ? t("示範落貨單", "Demo order slips") : t("落貨單 Google Sheet", "Order slip Google Sheet")}
         className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--dim)]"
       >
         <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full bg-[var(--accent)]" />
-        <span className="font-medium text-[var(--text)]">{t("落貨單 Google Sheet", "Order slip Google Sheet")}</span>
+        <span className="font-medium text-[var(--text)]">{__DEMO__ ? t("示範落貨單（本機）", "Demo order slips (this browser)") : t("落貨單 Google Sheet", "Order slip Google Sheet")}</span>
         <span>
           {t("· 唔會自動更新，要最新撳「重新載入」", "· no auto refresh — tap \"Reload\" for the latest")}
         </span>

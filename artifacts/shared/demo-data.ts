@@ -5,14 +5,18 @@
 // Sheets exactly (same tabs, same header row, same cell formats), so the
 // apps' data layers run unchanged on top of it.
 
-export type DemoTab = { sheetId: number; title: string; grid: string[][] };
+/** `fx`: formula cells, "row0,col0" → formula text. The grid cell holds
+ *  "" there; the store computes the shown value (see demo-store.ts). */
+export type DemoTab = { sheetId: number; title: string; grid: string[][]; fx?: Record<string, string> };
 export type DemoSpreadsheet = { tabs: DemoTab[] };
 
 export const DEMO_WAREHOUSE_SHEET_ID = "DEMO_WAREHOUSE_SHEET_ID";
 export const DEMO_GROUPBUY_SHEET_ID = "DEMO_GROUPBUY_SHEET_ID";
+export const DEMO_ORDERSLIP_SHEET_ID = "DEMO_ORDERSLIP_SHEET_ID";
 
 const ITEMS_HEADER = ["貨品編號", "來源貨單", "英文名", "中文名", "包裝/規格", "條碼", "數量", "單位", "儲存", "低存量提示", "備註", "最後更新", "貨架狀態"];
 const MOVES_HEADER = ["ID", "日期", "貨品ID", "貨品", "變動", "種類", "備註"];
+const SLIP_HEADER = ["頁", "貨品編號", "中文名", "英文名", "包裝/規格", "落貨數量", "單位", "備註", "實收數量", "送貨單號"];
 const ORDERS_HEADER = ["訂單編號", "姓名", "客人備註", "貨品", "數量", "單位", "備註", "已領取", "領取日期時間", "員工備註"];
 
 // code, source, English, Chinese, packing, barcode, qty, unit, storage, low, notes, updated, shelf
@@ -89,6 +93,56 @@ const WEEK_2: DemoOrder[] = [
   { no: 24, name: "Henry", note: "", lines: [["牛肩肉", "2", "Lb", "", ""], ["上海白菜", "1", "包", "", ""]] },
 ];
 
+// 落貨單: one tab per order day. Only 頁, 貨品編號, 落貨數量, 備註, 實收數量
+// and 送貨單號 are read; names come live from the stock Sheet. "f" in 備註
+// = the Sheet's automatic 倉存冇呢隻 formula (shows the marker only while
+// the code is missing from stock). Blank 實收數量 = not delivered yet.
+// page, code, description (no-code rows only), ordered, unit, note, received, delivery no.
+type SlipRow = [string, string, string, string, string, string, string, string];
+const SLIPS: Record<string, SlipRow[]> = {
+  "2026-11-20": [
+    ["1", "1000101", "", "2", "Case", "f", "2", "#20411"],
+    ["1", "1000102", "", "2", "Case", "f", "2", "#20411"],
+    ["1", "1000107", "", "12", "Pack", "f", "12", "#20411"],
+    ["2", "1000111", "", "1", "Case", "f", "1", "#20411"],
+    ["2", "1000113", "", "2", "個", "f", "2", "#20411"],
+  ],
+  "2026-11-24": [
+    ["1", "1000101", "", "2", "Case", "f", "2", "#20436"],
+    ["1", "1000102", "", "3", "Case", "f", "2", "#20436"],
+    ["1", "1000105", "", "2", "Case", "f", "", ""],
+    ["2", "1000108", "", "10", "Pack", "單上寫 1cs", "12", "#20436"],
+    ["2", "1000199", "", "1", "Case", "f", "", ""],
+    ["", "", "肉卷盒 9x9", "3", "個", "", "3", "#20436"],
+  ],
+  "2026-11-27": [
+    ["1", "1000103", "", "4", "Case", "f", "", ""],
+    ["1", "1000104", "", "2", "Case", "f", "", ""],
+    ["1", "1000109", "", "2", "Case", "f", "", ""],
+    ["2", "1000106", "", "3", "Case", "f", "", ""],
+    ["2", "1000110", "", "1", "Case", "f", "", ""],
+    ["2", "1000102", "", "2", "Case", "f", "", ""],
+  ],
+};
+
+/** Same formula the real 落貨單 carries in 備註 (orders/api.ts notesFormula). */
+function slipNoteFormula(row1: number): string {
+  const b = `$B${row1}`;
+  const imp = `IMPORTRANGE("${DEMO_WAREHOUSE_SHEET_ID}","Sheet1!$A:$H")`;
+  return `=IF(${b}="","",IF(ISNA(IFERROR(VLOOKUP(TEXT(${b},"0"),${imp},1,FALSE),VLOOKUP(${b},${imp},1,FALSE))),"倉存冇呢隻",""))`;
+}
+
+function slipTab(sheetId: number, title: string, rows: SlipRow[]): DemoTab {
+  const grid: string[][] = [SLIP_HEADER.slice()];
+  const fx: Record<string, string> = {};
+  rows.forEach(([page, code, desc, qty, unit, note, got, dno], i) => {
+    const r = i + 1;
+    if (note === "f") fx[`${r},7`] = slipNoteFormula(r + 1);
+    grid.push([page, code, desc, "", "", qty, unit, note === "f" ? "" : note, got, dno]);
+  });
+  return { sheetId, title, grid, fx };
+}
+
 /** A fresh copy of the seed data (callers may mutate it). */
 export function demoSeed(): Record<string, DemoSpreadsheet> {
   const copy = (g: string[][]) => g.map((r) => r.slice());
@@ -114,6 +168,9 @@ export function demoSeed(): Record<string, DemoSpreadsheet> {
         { sheetId: 201, title: "2026-11-16", grid: orderRows(WEEK_1) },
         { sheetId: 202, title: "2026-11-23", grid: orderRows(WEEK_2) },
       ],
+    },
+    [DEMO_ORDERSLIP_SHEET_ID]: {
+      tabs: Object.entries(SLIPS).map(([title, rows], i) => slipTab(301 + i, title, rows)),
     },
   };
 }

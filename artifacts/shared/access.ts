@@ -38,7 +38,8 @@ export const readOnly: boolean = initial();
 /** This person's level for one app on this page: "write", "read", or null
  *  when the page doesn't offer that app to them. */
 export function levelOf(app: AppId): Level {
-  if (!__WEB__) return app === "orderslip" ? null : "write";
+  // The portfolio demo has 落貨 too: its sample Sheets are all in this browser.
+  if (!__WEB__) return app === "orderslip" && !__DEMO__ ? null : "write";
   const v = meta(`app-access-${app}`);
   return v === "write" ? "write" : v === "read" ? "read" : null;
 }

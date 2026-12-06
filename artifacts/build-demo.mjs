@@ -17,8 +17,9 @@ const pages = {
   "groupbuy.html": await buildPage("groupbuy", "團購記錄", { demo: true, icon: "groupbuy", iconBase: "icons/" }),
 };
 
-// api/_lib.js imports node:crypto for the Google login; the pages never call
-// it, so the browser bundle gets an empty stand-in.
+// api/_lib.js, _access.js and _passkey.js import node:crypto (Google login,
+// key fingerprints, passkeys); the pages never call it, so the browser
+// bundle gets an empty stand-in (CommonJS, so any named import resolves).
 const access = await build({
   entryPoints: [fileURLToPath(new URL("demo/access.js", import.meta.url))],
   bundle: true,
@@ -32,7 +33,7 @@ const access = await build({
       name: "no-node",
       setup(b) {
         b.onResolve({ filter: /^node:/ }, (a) => ({ path: a.path, namespace: "stub" }));
-        b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: "export const createSign = undefined;" }));
+        b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: "module.exports = {};" }));
       },
     },
   ],
@@ -60,7 +61,12 @@ for (const [file, html] of Object.entries(pages)) {
   writeFileSync(OUT + file, html);
   console.log(file, (html.length / 1024).toFixed(0) + " KB");
 }
-cpSync(fileURLToPath(new URL("../public/icons/", import.meta.url)), OUT + "icons/", { recursive: true });
+// Icons, but not the iPhone launch screens (icons/splash/): those are only
+// for home-screen apps on the real site.
+cpSync(fileURLToPath(new URL("../public/icons/", import.meta.url)), OUT + "icons/", {
+  recursive: true,
+  filter: (src) => !/[\\/]splash([\\/]|$)/.test(src),
+});
 cpSync(fileURLToPath(new URL("demo/index.html", import.meta.url)), OUT + "index.html");
 writeFileSync(OUT + ".nojekyll", "");
 console.log("index.html + icons → docs/");

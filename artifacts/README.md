@@ -11,6 +11,14 @@ the same as the original Muse versions), for use inside claude.ai. The original 
 | Warehouse Stock (`倉庫存貨`) | [`warehouse/`](warehouse/) | `倉庫存貨 - Demo Co.` |
 | Group Buy Pickup (`團購記錄`) | [`groupbuy/`](groupbuy/) | `團購記錄 - Demo Co.` |
 
+Order slips has been merged into the warehouse app as its "Order slips" section (source:
+[`warehouse/src/orders/`](warehouse/src/orders/); the shell and tab bar: [`warehouse/src/App.tsx`](warehouse/src/App.tsx);
+stock / stock log: [`warehouse/src/StockArea.tsx`](warehouse/src/StockArea.tsx)). The "Order slips" section
+is **web app only**: it reads two Sheets at once (the order slips and the stock Sheet for names), and an
+Artifact connects to one Sheet at a time, so the Artifact version of the warehouse has only the "Stock /
+Stock log" sections. The rules are in the "Order slips" section of the top-level [README](../README.md).
+(The portfolio demo build has the section too, since its sample Sheets all live in the browser.)
+
 ## Differences from the original Muse versions
 
 - No server: the Artifact page uses the `mcp` capability to call **the viewer's own claude.ai Google
@@ -24,7 +32,8 @@ the same as the original Muse versions), for use inside claude.ai. The original 
 - Barcode scanning: an Artifact can't open a live camera, so it scans from a photo taken or picked.
 - Auto refresh: while the page is open it re-reads the Sheet every 60 seconds (warehouse: the stock list
   and Sheet status, plus the movement log only while it is being viewed; group buy: the week currently
-  selected), and re-reads straight away when you switch back to the app. Nothing is read while the phone
+  selected; order slips never polls and re-reads only when you come back after 10 minutes; sections not on
+  screen are never read), and re-reads straight away when you switch back to the app. Nothing is read while the phone
   is locked or another app is in front. The interval is in [`shared/refresh.ts`](shared/refresh.ts).
 - Typing a number to set a stock count (the count box): before writing, it checks that the Sheet still
   holds the number you saw. If not, nothing is written, a notice pops up and the latest number is shown,
@@ -40,8 +49,12 @@ cd artifacts
 npm install --legacy-peer-deps
 node build.mjs warehouse "倉庫存貨"   # → dist/warehouse.html (a single HTML file)
 node build.mjs groupbuy  "團購記錄"   # → dist/groupbuy.html
-npx tsc -p tsconfig.json              # typecheck
+npx tsc -p tsconfig.json              # typecheck (warehouse with order slips, group buy, shared)
 ```
+
+The web app (Vercel) doesn't use `build.mjs`: `npm run build` in the repo root ([`build-web.mjs`](build-web.mjs))
+builds both apps (warehouse with order slips, group buy); the "Order slips" section only appears in the web
+app.
 
 The resulting `dist/*.html` is the whole Artifact (all JS and CSS inline). When publishing it, declare the capability:
 
@@ -57,7 +70,9 @@ runs through the UI, then checks the cells that were written to the Sheet:
 
 ```bash
 pip install playwright && playwright install chromium
-cd test && python3 run_gb.py && python3 run_wh.py && python3 run_wh2.py
+cd test && python3 run_gb.py
+node run_wh.mjs                       # warehouse: Artifact version (dist/warehouse.html), every feature + web app (run npm run build in the repo root first)
+                                      #   every permission mix: stock / log / order slips sections, view / edit, switching sections, #hash, ?app=orderslip
 node run_gb_note.mjs                  # group buy staff note (column J): add / edit / clear, a colleague's change isn't overwritten, a J column used for something else is left alone
 node run_gb_custnote.mjs              # group buy note filters (customer note / staff note), customer note box
 ```
